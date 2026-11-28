@@ -47,11 +47,13 @@ impl Type {
 }
 
 fn guess_lit_nb_type(nb : i128) -> Type {
-    // TODO : improve this so I can have u64 literals work (also test lower bounds, like if lower than min because with optimization can have negatives)
+    // TODO : improve this so I can have u64 literals work
     if nb > i64::MAX as i128 {
-        panic!("too big of a number");
+        panic!("too big of a number : {}", nb);
+    } else if nb < i64::MIN as i128 {
+        panic!("too small of a number : {}", nb);
     }
-    if nb > i32::MAX as i128 {
+    if nb > i32::MAX as i128 || nb < i32::MIN as i128 {
         Type::Integer(Sign::Signed, IntegerType::Long)
     } else {
         Type::Integer(Sign::Signed, IntegerType::Int)
