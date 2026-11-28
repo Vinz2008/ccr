@@ -25,7 +25,7 @@ fn optimize_binop(binop_expr : &mut ExprAst){
             match (lhs.as_ref(), rhs.as_ref()){
                 (&ExprAst::Number(nb_lhs), &ExprAst::Number(nb_rhs)) => {
                     let res = match op {
-                        BinaryOp::Plus => nb_lhs + nb_rhs,
+                        BinaryOp::Plus => nb_lhs + nb_rhs, // TODO : check for wrap around when the expressions are unsigned (when ? maybe when it wouldn't be even possible to have a number this large with signed ? for ex i64::MAX < nb < u64::MAX)
                         BinaryOp::Minus => nb_lhs - nb_rhs,
                         BinaryOp::Mult => nb_lhs * nb_rhs,
                         BinaryOp::Div => nb_lhs / nb_rhs, // TODO : check for division by 0 here
