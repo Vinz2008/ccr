@@ -259,7 +259,7 @@ fn lex_char_inner(chars : &mut Peekable<Chars<'_>>) -> Result<char, LexerError> 
             'v' => '\x0B',
             _ => escape_c,
         };
-    };
+    }
     Ok(c)
 }
 

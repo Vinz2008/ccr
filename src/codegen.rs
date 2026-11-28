@@ -321,10 +321,7 @@ impl CodegenContext {
     }
 
     fn get_var(&self, var_name : &str) -> Result<&Var, CodegenError> {
-        match self.vars.get(var_name){
-            Some(var) => Ok(var),
-            None => return Err(CodegenError::VarNotFound(Box::from(var_name))),
-        }
+        self.vars.get(var_name).ok_or_else(|| CodegenError::VarNotFound(Box::from(var_name)))
     }
 
     fn start_scope(&mut self){
@@ -917,7 +914,7 @@ fn codegen_string(codegen_context : &mut CodegenContext, str : &str) -> Value {
     Value::Reg(new_reg)
 }
 
-fn codegen_sizeof(codegen_context : &mut CodegenContext, sizeof_arg : &SizeofArg) -> Value {
+fn codegen_sizeof(codegen_context : &CodegenContext, sizeof_arg : &SizeofArg) -> Value {
     let type_size = match sizeof_arg {
         SizeofArg::Type(t) => type_size(t),
         SizeofArg::Expr(e) => {

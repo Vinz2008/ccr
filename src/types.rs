@@ -94,7 +94,7 @@ fn get_postfix_type(val : &ExprAst, vars : &FxHashMap<Box<str>, Var>) -> Type {
 }
 
 fn get_function_call_type(fun : &ExprAst, vars : &FxHashMap<Box<str>, Var>) -> Type {
-    fun.get_type(vars).into_function_type().unwrap().ret_type.clone()
+    fun.get_type(vars).into_function_type().unwrap().ret_type
 }
 
 impl ExprAst {

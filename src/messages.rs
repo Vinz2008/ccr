@@ -38,8 +38,8 @@ fn make_char_printable(c : char) -> ArrayString<4> {
 
 pub(crate) fn print_lexer_error(lexer_err : LexerError, filename : &str, content : &str){
     let basic_infos = BasicInfos {
-        filename: filename,
-        content: content,
+        filename,
+        content,
         range: 0..0, // TODO : make this work (will need to improve the parsing of the preprocess output with # [FILENAME] to count better the lines (also see when macros generate multi lines outputs))
     };
     let (message, label) = match lexer_err {

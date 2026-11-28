@@ -114,10 +114,9 @@ fn optimize_statement(statement : &mut StatementAst) -> StatementChange {
         StatementAst::If { condition, if_body, else_body } => {
             optimize_expr(condition);
             let if_change = optimize_statement(if_body);
-            let else_change = if let Some(else_body) = else_body {
-                optimize_statement(else_body)
-            } else {
-                StatementChange::DoNothing
+            let else_change = match else_body {
+                Some(else_body) => optimize_statement(else_body),
+                None => StatementChange::DoNothing,
             };
             if else_change == StatementChange::Remove {
                 *else_body = None;

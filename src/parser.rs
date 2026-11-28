@@ -250,7 +250,7 @@ fn parse_postfix(tokens : &mut VecDeque<Token>) -> Result<ExprAst, ParserError> 
         Some(&Token::Operator(op)) => {
             let postfix_op = match op.try_into(){
                 Ok(op) => op,
-                Err(_) => return Ok(expr),
+                Err(()) => return Ok(expr),
             };
             pass_token(tokens)?;
             ExprAst::PostfixOp { val: Box::new(expr), op: postfix_op }
@@ -309,11 +309,7 @@ fn parse_binop(tokens : &mut VecDeque<Token>, mut lhs : ExprAst, min_prec : u8) 
             if get_prec(binop) <= op_prec && (!is_right_associative(binop) || get_prec(binop) != op_prec){
                 break;
             }
-            let increment = if get_prec(binop) > op_prec {
-                1
-            } else {
-                0
-            };
+            let increment = (get_prec(binop) > op_prec) as u8;
             rhs = parse_binop(tokens, rhs, op_prec + increment)?;
             peek_tok = tokens.front().cloned();
         }
@@ -372,7 +368,7 @@ fn _parse_var_name_decl(tokens : &mut VecDeque<Token>, var_decl : &mut VarDecl) 
             }
         },
         None => return Err(ParserError::UnexpectedEof),
-    };
+    }
     Ok(())
 }
 
@@ -390,7 +386,7 @@ fn parse_var_decl(tokens : &mut VecDeque<Token>, mut var_type : Type) -> Result<
             ret_type: var_type,
             args_type: args_type.into_boxed_slice(),
         };
-        var_type = Type::Ptr(Box::new(Type::Function(Box::new(fun_type))))
+        var_type = Type::Ptr(Box::new(Type::Function(Box::new(fun_type))));
     }
 
     eat_token!(tokens, Token::Operator(Operator::Equal));
