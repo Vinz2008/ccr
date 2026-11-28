@@ -1,6 +1,6 @@
 use std::collections::VecDeque;
 
-use crate::{lexer::{Operator, Token}, types::Type};
+use crate::{lexer::{Operator, Token}, types::{FunctionType, Type}};
 
 #[derive(Debug)]
 pub(crate) enum ParserError {
@@ -331,8 +331,67 @@ fn parse_expr(tokens : &mut VecDeque<Token>) -> Result<ExprAst, ParserError> {
     parse_binop(tokens, lhs, 0)
 }
 
-fn parse_var_decl(tokens : &mut VecDeque<Token>, var_type : Type) -> Result<StatementAst, ParserError> {
-    let ident_str = eat_token!(tokens, Token::Identifier(s), s);
+#[derive(Default)]
+struct VarDecl {
+    name : Box<str>,
+    arr_len : Option<u64>, // TODO : use this
+    function_args : Option<Vec<Type>>, // for (*a) case
+
+}
+
+// parse the var name that can be a, (*a), a[2], etc
+fn _parse_var_name_decl(tokens : &mut VecDeque<Token>, var_decl : &mut VarDecl) -> Result<(), ParserError> {
+    match tokens.pop_front() {
+        Some(t) => {
+            match t {
+                Token::Identifier(s) => {
+                    var_decl.name = s;
+                },
+                Token::LeftParen => {
+                    // TODO : put all of this in separate function
+                    eat_token!(tokens, Token::Operator(Operator::Mult));
+                    _parse_var_name_decl(tokens, var_decl)?;
+                    eat_token!(tokens, Token::RightParen);
+                    eat_token!(tokens, Token::LeftParen);
+                    // TODO : really parse type args and get them (also need to change the var_type)
+                    let mut args = Vec::new();
+                    let mut is_first = true;
+                    while let Some(t) = tokens.front() && !matches!(t, Token::RightParen) {
+                        if is_first {
+                            is_first = false;
+                        } else {
+                            eat_token!(tokens, Token::Colon);
+                        }
+                        let arg_type = eat_token!(tokens, Token::Type(t), t);
+                        args.push(arg_type);
+                    }
+                    eat_token!(tokens, Token::RightParen);
+                    var_decl.function_args = Some(args);
+                }
+                _ => return Err(ParserError::UnexpectedTok(t)),
+            }
+        },
+        None => return Err(ParserError::UnexpectedEof),
+    };
+    Ok(())
+}
+
+fn parse_var_name_decl(tokens : &mut VecDeque<Token>) -> Result<VarDecl, ParserError>{
+    let mut var_decl = VarDecl::default();
+    _parse_var_name_decl(tokens, &mut var_decl)?;
+    Ok(var_decl)
+}
+
+fn parse_var_decl(tokens : &mut VecDeque<Token>, mut var_type : Type) -> Result<StatementAst, ParserError> {
+    let var_decl = parse_var_name_decl(tokens)?;
+    let ident_str = var_decl.name;
+    if let Some(args_type) = var_decl.function_args {
+        let fun_type = FunctionType { 
+            ret_type: var_type,
+            args_type: args_type.into_boxed_slice(),
+        };
+        var_type = Type::Ptr(Box::new(Type::Function(Box::new(fun_type))))
+    }
 
     eat_token!(tokens, Token::Operator(Operator::Equal));
 

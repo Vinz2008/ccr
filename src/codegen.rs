@@ -544,7 +544,7 @@ fn codegen_assign(codegen_context : &mut CodegenContext, lhs : &ExprAst, rhs : &
     // TODO : instead of this, just use a function that will be used for & to get the addr of an expr ?
     let mem_addr = match lhs {
         ExprAst::VarUse(var_ident) => {
-            let var = codegen_context.vars.get(var_ident.as_ref()).unwrap();
+            let var = codegen_context.vars.get(var_ident.as_ref()).unwrap();  // TODO : better error handling
             let stack_offset = var.stack_offset.unwrap();
             mem_addr_from_stack_off(stack_offset)
         },
@@ -759,7 +759,7 @@ fn codegen_postfix(codegen_context : &mut CodegenContext, val : &ExprAst, op : P
     // TODO : refactor this with the equal version of the code ?
     let mem_addr = match val {
         ExprAst::VarUse(var_ident) => {
-            let var = codegen_context.vars.get(var_ident.as_ref()).unwrap();
+            let var = codegen_context.vars.get(var_ident.as_ref()).unwrap(); // TODO : better error handling
             let stack_offset = var.stack_offset.unwrap();
             mem_addr_from_stack_off(stack_offset)
         },
@@ -797,26 +797,46 @@ fn codegen_var_use(codegen_context : &mut CodegenContext, var_name : &str) -> Re
         Some(var) => var,
         None => return Err(CodegenError::VarNotFound(Box::from(var_name))),
     };
-    let stack_offset = var.stack_offset.unwrap();
-    let var_type = &var.var_type;
-    let mov_type = asm_type_from_type(var_type);
-    emit_mov(codegen_context, &WriteVal::Reg(reg), Value::Mem(mem_addr_from_stack_off(stack_offset)), mov_type);
+    match var.stack_offset{
+        Some(stack_offset) => {
+            let var_type = &var.var_type;
+            let mov_type = asm_type_from_type(var_type);
+            emit_mov(codegen_context, &WriteVal::Reg(reg), Value::Mem(mem_addr_from_stack_off(stack_offset)), mov_type);
+        },
+        None => {
+            // static functions
+            writeln!(codegen_context.asm_buf, "\tlea {}, [rip+{}]", reg.to_addressing_str(AsmType::Qword), var_name).unwrap();
+        }
+    }
+    
     Ok(Value::Reg(reg))
 }
 
+fn get_function_type(t : &Type) -> Result<FunctionType, CodegenError> {
+    let fun_t = match t {
+        Type::Function(f) => f.as_ref().clone(),
+        Type::Ptr(p) => get_function_type(p)?,
+        _ => panic!("invalid type"), // TODO : better error handling
+    };
+    Ok(fun_t)
+}
+
+fn codegen_indirect_call(codegen_context : &mut CodegenContext, fun : &ExprAst) -> Result<(), CodegenError>{
+    let fun = codegen_expr(codegen_context, fun)?;
+    let fun_in_reg = fun.into_reg(codegen_context).expect("no regs left");
+    emit_single_op_instr(codegen_context, "call", &Value::Reg(fun_in_reg), AsmType::Qword);
+    Ok(())
+}
+
 fn codegen_function_call(codegen_context : &mut CodegenContext, fun : &ExprAst, args : &[ExprAst]) -> Result<Value, CodegenError> {
-    let ret_type = fun.get_type(&codegen_context.vars).into_function_type().unwrap().ret_type;
-    let asm_ret_type = asm_type_from_type(&ret_type);
     let mut args_values = args.iter().map(|arg| codegen_expr(codegen_context, arg)).collect::<Result<Box<_>, _>>()?;
     let args_types = args.iter().map(|arg| arg.get_type(&codegen_context.vars)).collect::<Box<_>>();
     let args_asm_types = args_types.iter().map(asm_type_from_type).collect::<Box<_>>();
 
-    let proto_fun_type = match fun {
-        ExprAst::VarUse(fun_name) => {
-            codegen_context.vars.get(fun_name.as_ref()).unwrap().var_type.clone().into_function_type().unwrap()
-        }
-        _ => todo!(), // TODO
-    };
+    let expr_type = fun.get_type(&codegen_context.vars);
+    let proto_fun_type = get_function_type(&expr_type)?;
+    let ret_type = proto_fun_type.ret_type;
+    let asm_ret_type = asm_type_from_type(&ret_type);
     let proto_args_types = proto_fun_type.args_type;
     let proto_args_asm_types = proto_args_types.iter().map(asm_type_from_type).collect::<Box<_>>();
 
@@ -858,9 +878,21 @@ fn codegen_function_call(codegen_context : &mut CodegenContext, fun : &ExprAst, 
 
     match fun {
         ExprAst::VarUse(fun_name) => {
-            writeln!(codegen_context.asm_buf, "\tcall {}", fun_name).unwrap();
+            match codegen_context.vars.get(fun_name) {
+                Some(var) => {
+                    if var.stack_offset.is_some(){
+                        codegen_indirect_call(codegen_context, fun)?;
+                    } else {
+                        writeln!(codegen_context.asm_buf, "\tcall {}", fun_name).unwrap();
+                    }
+                }
+                None => todo!(),  // TODO : better error handling
+            }
+            
         }
-        _ => todo!(), // TODO : indirect call (need to put the function pointer in a reg)
+        _ => {
+            codegen_indirect_call(codegen_context, fun)?;
+        },
     }
     for &reg in caller_saved_regs.iter().rev() {
         if codegen_context.used_regs[reg as usize] {
@@ -924,7 +956,7 @@ fn codegen_expr(codegen_context : &mut CodegenContext, ast : &ExprAst) -> Result
 
 // TODO : should I add auto insert of return 0 for main
 
-const RET_LABEL_PREFIX : &str = ".ret";
+const RET_LABEL_PREFIX : &str = ".Lret";
 
 fn codegen_return(codegen_context : &mut CodegenContext, val : &ExprAst) -> Result<(), CodegenError> {
     let val = codegen_expr(codegen_context, val)?;
@@ -1189,7 +1221,6 @@ fn codegen_function(codegen_context : &mut CodegenContext, name : &str, body: &[
     let full_stack_size = callee_saved_regs_nb * 8 + vars_stack_size as usize;
     let aligned_stack_alloc  = full_stack_size.next_multiple_of(16) - callee_saved_regs_size;
     let aligned_stack_alloc = aligned_stack_alloc.try_into().unwrap();
-    // TODO : do this selectively (only if needed ?)
     emit_binary_instr(codegen_context, "sub", &WriteVal::Reg(Reg::Rsp), &Value::Constant(aligned_stack_alloc), AsmType::Qword);
     for &reg in CALLEE_SAVED_REGS {
         if codegen_context.this_fun_used_regs[reg as usize]{
