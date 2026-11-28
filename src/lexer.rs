@@ -15,9 +15,6 @@ pub(crate) enum LexerError {
     TooLongNumber {
         nb : Box<str>,
     },
-    TooLongOp {
-        op : Box<str>,
-    },
     UnknownOp(Box<str>),
     WrongType(Box<str>),
 }
@@ -121,7 +118,7 @@ fn lex_op(chars : &mut Peekable<Chars<'_>>, tokens : &mut VecDeque<Token>) -> Re
     let mut binop : ArrayString<MAX_OP_LEN> = ArrayString::new();
     while let Some(&c) = chars.peek() && BINOP_CHARS.contains(&c){
         chars.next().ok_or(LexerError::UnexpectedEof)?;
-        binop.try_push(c).map_err(|_| LexerError::TooLongOp { op: format!("{}{}", binop, c).into_boxed_str() })?;
+        binop.try_push(c).map_err(|_| LexerError::UnknownOp(format!("{}{}", binop, c).into_boxed_str()))?;
     }
     let binop = match binop.as_ref() {
         "+" => Operator::Plus,

@@ -320,6 +320,13 @@ impl CodegenContext {
         Ok(())
     }
 
+    fn get_var(&self, var_name : &str) -> Result<&Var, CodegenError> {
+        match self.vars.get(var_name){
+            Some(var) => Ok(var),
+            None => return Err(CodegenError::VarNotFound(Box::from(var_name))),
+        }
+    }
+
     fn start_scope(&mut self){
         self.scopes.push(Scope::new(self.current_stack_offset));
     }
@@ -544,7 +551,7 @@ fn codegen_assign(codegen_context : &mut CodegenContext, lhs : &ExprAst, rhs : &
     // TODO : instead of this, just use a function that will be used for & to get the addr of an expr ?
     let mem_addr = match lhs {
         ExprAst::VarUse(var_ident) => {
-            let var = codegen_context.vars.get(var_ident.as_ref()).unwrap();  // TODO : better error handling
+            let var = codegen_context.get_var(var_ident.as_ref())?;
             let stack_offset = var.stack_offset.unwrap();
             mem_addr_from_stack_off(stack_offset)
         },
@@ -755,11 +762,11 @@ fn codegen_infix(codegen_context : &mut CodegenContext, op : Operator, val : &Ex
     Ok(val)
 }
 
-fn codegen_postfix(codegen_context : &mut CodegenContext, val : &ExprAst, op : PostfixOp, expr_type : &Type) -> Value {
+fn codegen_postfix(codegen_context : &mut CodegenContext, val : &ExprAst, op : PostfixOp, expr_type : &Type) -> Result<Value, CodegenError> {
     // TODO : refactor this with the equal version of the code ?
     let mem_addr = match val {
         ExprAst::VarUse(var_ident) => {
-            let var = codegen_context.vars.get(var_ident.as_ref()).unwrap(); // TODO : better error handling
+            let var = codegen_context.get_var(var_ident.as_ref())?;
             let stack_offset = var.stack_offset.unwrap();
             mem_addr_from_stack_off(stack_offset)
         },
@@ -767,7 +774,7 @@ fn codegen_postfix(codegen_context : &mut CodegenContext, val : &ExprAst, op : P
     };
     let asm_type = asm_type_from_type(expr_type);
 
-    match op {
+    let val = match op {
         PostfixOp::PlusPlus => {
             let reg = codegen_context.next_reg().unwrap();
             emit_mov(codegen_context, &WriteVal::Reg(reg), Value::Mem(mem_addr.clone()), asm_type);
@@ -780,7 +787,8 @@ fn codegen_postfix(codegen_context : &mut CodegenContext, val : &ExprAst, op : P
             emit_binary_instr(codegen_context, "sub", &WriteVal::Mem(mem_addr), &Value::Constant(1), asm_type);
             Value::Reg(reg)
         }
-    }
+    };
+    Ok(val)
 }
 
 fn codegen_var_use(codegen_context : &mut CodegenContext, var_name : &str) -> Result<Value, CodegenError> {
@@ -793,10 +801,7 @@ fn codegen_var_use(codegen_context : &mut CodegenContext, var_name : &str) -> Re
     }
     
     let reg = codegen_context.next_reg().unwrap();
-    let var = match codegen_context.vars.get(var_name){
-        Some(var) => var,
-        None => return Err(CodegenError::VarNotFound(Box::from(var_name))),
-    };
+    let var = codegen_context.get_var(var_name)?;
     match var.stack_offset{
         Some(stack_offset) => {
             let var_type = &var.var_type;
@@ -878,17 +883,12 @@ fn codegen_function_call(codegen_context : &mut CodegenContext, fun : &ExprAst, 
 
     match fun {
         ExprAst::VarUse(fun_name) => {
-            match codegen_context.vars.get(fun_name) {
-                Some(var) => {
-                    if var.stack_offset.is_some(){
-                        codegen_indirect_call(codegen_context, fun)?;
-                    } else {
-                        writeln!(codegen_context.asm_buf, "\tcall {}", fun_name).unwrap();
-                    }
-                }
-                None => todo!(),  // TODO : better error handling
+            let is_indirect_call = codegen_context.get_var(fun_name)?.stack_offset.is_some();
+            if is_indirect_call{
+                codegen_indirect_call(codegen_context, fun)?;
+            } else {
+                writeln!(codegen_context.asm_buf, "\tcall {}", fun_name).unwrap();
             }
-            
         }
         _ => {
             codegen_indirect_call(codegen_context, fun)?;
@@ -943,7 +943,7 @@ fn codegen_expr(codegen_context : &mut CodegenContext, ast : &ExprAst) -> Result
         }
         ExprAst::PostfixOp { val, op } => {
             let expr_type = ast.get_type(&codegen_context.vars);
-            codegen_postfix(codegen_context, val, *op, &expr_type)
+            codegen_postfix(codegen_context, val, *op, &expr_type)?
         }
         ExprAst::FunctionCall { fun, args } => {
             codegen_function_call(codegen_context, fun.as_ref(), args)?

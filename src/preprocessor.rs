@@ -2,7 +2,7 @@
 
 use std::{io::{BufWriter, Write}, process::{Command, Stdio}};
 
-pub(crate) fn preprocess(content : String) -> String {
+pub(crate) fn preprocess(content : &str) -> String {
     let mut cmd = Command::new("cpp");
     cmd.stdin(Stdio::piped()).stdout(Stdio::piped());
     let mut cmd_child = cmd.spawn().unwrap();

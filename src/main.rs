@@ -1,6 +1,6 @@
 use std::{fs, process::ExitCode};
 
-use crate::{assembler::assemble, codegen::codegen, lexer::lex, linker::link, optimizer::optimize, options::{OptLevel, parse_options}, parser::parse, preprocessor::preprocess};
+use crate::{assembler::assemble, codegen::codegen, lexer::lex, linker::link, messages::print_lexer_error, optimizer::optimize, options::{OptLevel, parse_options}, parser::parse, preprocessor::preprocess};
 
 mod options;
 mod preprocessor;
@@ -11,6 +11,7 @@ mod optimizer;
 mod codegen;
 mod assembler;
 mod linker;
+mod messages;
 
 // TODO : use a arena allocator (https://crates.io/crates/bumpalo or https://crates.io/crates/blink-alloc)
 
@@ -28,9 +29,16 @@ mod linker;
 
 fn main() -> ExitCode {
     let options = parse_options();
-    let contents = fs::read_to_string(options.source_file).unwrap();
-    let preprocessed_contents = preprocess(contents);
-    let tokens = lex(&preprocessed_contents).unwrap(); // TODO : better error printing (use ariadne)
+    let contents = fs::read_to_string(&options.source_file).unwrap();
+    let preprocessed_contents = preprocess(&contents);
+    let tokens = match lex(&preprocessed_contents){
+        Ok(tokens) => tokens,
+        Err(e) => {
+            print_lexer_error(e, &options.source_file, &contents);
+            return ExitCode::FAILURE;
+        },
+    };
+    // TODO : make these debug printing (add a flag for ti)
     println!("[{}:{}:{}] {} = {:#?}", file!(), line!(), column!(), stringify!(tokens), tokens);
     let mut ast = parse(tokens).unwrap(); // TODO : better error printing
     println!("[{}:{}:{}] {} = {:#?}", file!(), line!(), column!(), stringify!(ast), ast);
