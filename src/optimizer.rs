@@ -28,8 +28,8 @@ fn optimize_binop(binop_expr : &mut ExprAst){
                         BinaryOp::Plus => nb_lhs + nb_rhs, // TODO : check for wrap around when the expressions are unsigned (when ? maybe when it wouldn't be even possible to have a number this large with signed ? for ex i64::MAX < nb < u64::MAX)
                         BinaryOp::Minus => nb_lhs - nb_rhs,
                         BinaryOp::Mult => nb_lhs * nb_rhs,
-                        BinaryOp::Div => nb_lhs / nb_rhs, // TODO : check for division by 0 here
-                        BinaryOp::Rem => nb_lhs % nb_rhs, // TODO : check for division by 0 here
+                        BinaryOp::Div => nb_lhs / nb_rhs, // TODO : check for division by 0 here (should also add a check somewhere else because the warning should also be there when optimizations are disabled, but where ? parsing ? codegen ? another checker pass ?)
+                        BinaryOp::Rem => nb_lhs % nb_rhs, // TODO : check for division by 0 here 
                         BinaryOp::Cmp => (nb_lhs == nb_rhs) as i128,
                         BinaryOp::Lower => (nb_lhs < nb_rhs) as i128,
                         BinaryOp::Upper => (nb_lhs > nb_rhs) as i128,

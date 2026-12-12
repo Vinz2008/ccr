@@ -12,6 +12,7 @@ pub(crate) struct Options {
     // TODO : instead of 2 bool for link and assembling, having an enum to have the target of the tool : linking, assembling, etc
     pub should_link : bool,
     pub should_assemble : bool,
+    // TODO : make these Box<str> ?
     pub source_file : String,
     pub output_file : String,
     pub opt_level : OptLevel,
