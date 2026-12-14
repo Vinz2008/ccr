@@ -126,6 +126,10 @@ pub(crate) enum StatementAst {
         condition : ExprAst,
         body : Box<StatementAst>,
     },
+    DoWhile {
+        condition : ExprAst,
+        body : Box<StatementAst>,
+    },
     For {
         init : Box<StatementAst>, // TODO : this should be either an init or expr
         condition : ExprAst,
@@ -461,6 +465,21 @@ fn parse_while(tokens : &mut VecDeque<Token>) -> Result<StatementAst, ParserErro
     })
 }
 
+fn parse_do_while(tokens : &mut VecDeque<Token>) -> Result<StatementAst, ParserError> {
+    eat_token!(tokens, Token::Do);
+    let do_while_body = parse_statement(tokens)?;
+    
+    eat_token!(tokens, Token::While);
+    eat_token!(tokens, Token::LeftParen);
+    let condition = parse_expr(tokens)?;
+    eat_token!(tokens, Token::RightParen);
+
+    Ok(StatementAst::DoWhile { 
+        condition, 
+        body: Box::new(do_while_body) 
+    })
+}
+
 fn parse_for(tokens : &mut VecDeque<Token>) -> Result<StatementAst, ParserError> {
     eat_token!(tokens, Token::For);
     eat_token!(tokens, Token::LeftParen);
@@ -504,6 +523,9 @@ fn parse_statement(tokens : &mut VecDeque<Token>) -> Result<StatementAst, Parser
         Token::For => {
             need_semicolon = false;
             parse_for(tokens)?
+        }
+        Token::Do => {
+            parse_do_while(tokens)?
         }
         Token::LeftBrace => {
             need_semicolon = false;

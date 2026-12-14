@@ -113,6 +113,7 @@ fn optimize_statement(statement : &mut StatementAst) -> StatementChange {
         StatementAst::Var { name: _, var_type: _, val } => optimize_expr(val),
         StatementAst::If { condition, if_body, else_body } => {
             optimize_expr(condition);
+            // TODO : if the condition becomes a constant, just "evaluate" it (just replace it with the content of one branch)
             let if_change = optimize_statement(if_body);
             let else_change = match else_body {
                 Some(else_body) => optimize_statement(else_body),
@@ -128,7 +129,7 @@ fn optimize_statement(statement : &mut StatementAst) -> StatementChange {
                 remove_statement(if_body);
             }
         }
-        StatementAst::While { condition, body } => {
+        StatementAst::While { condition, body } | StatementAst::DoWhile { condition, body } => {
             optimize_expr(condition);
             let body_change = optimize_statement(body);
             if body_change == StatementChange::Remove && expr_has_no_side_effects(condition){

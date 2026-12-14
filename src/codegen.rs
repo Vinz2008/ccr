@@ -1097,7 +1097,7 @@ fn codegen_while(codegen_context : &mut CodegenContext, condition : &ExprAst, wh
     let condition_write_val = condition_val.clone().into_write_val(codegen_context);
     emit_binary_instr(codegen_context, "test", &condition_write_val, &condition_val, AsmType::Dword);
     let end_label = codegen_context.next_label_str();
-    writeln!(codegen_context.asm_buf, "\tjz {}", end_label).unwrap();
+    writeln!(codegen_context.asm_buf, "\tjz {}", end_label).unwrap(); // TODO : replace the test and jz these with more ergonomic like jump_if_false
 
     writeln!(codegen_context.asm_buf, "# while body {}", while_idx).unwrap();
     codegen_statement(codegen_context, while_body)?;
@@ -1107,6 +1107,22 @@ fn codegen_while(codegen_context : &mut CodegenContext, condition : &ExprAst, wh
     writeln!(codegen_context.asm_buf, "# end while {}", while_idx).unwrap();
     writeln!(codegen_context.asm_buf, "{}:", end_label).unwrap();
     codegen_context.unused_value(condition_val);
+    Ok(())
+}
+
+fn codegen_do_while(codegen_context : &mut CodegenContext, condition : &ExprAst, while_body : &StatementAst) -> Result<(), CodegenError> {
+    let do_while_idx = codegen_context.next_idx();
+    writeln!(codegen_context.asm_buf, "# do while body {}", do_while_idx).unwrap();
+    let body_label = codegen_context.next_label_str();
+    writeln!(codegen_context.asm_buf, "{}:", body_label).unwrap();
+    codegen_statement(codegen_context, while_body)?;
+    writeln!(codegen_context.asm_buf, "# do while condition {}", do_while_idx).unwrap();
+    let condition_val = codegen_expr(codegen_context, condition)?;
+    let condition_write_val = condition_val.clone().into_write_val(codegen_context);
+    emit_binary_instr(codegen_context, "test", &condition_write_val, &condition_val, AsmType::Dword);
+    writeln!(codegen_context.asm_buf, "\tjne {}", body_label).unwrap();
+    writeln!(codegen_context.asm_buf, "# end do while {}", do_while_idx).unwrap();
+    // TODO
     Ok(())
 }
 
@@ -1147,6 +1163,7 @@ fn codegen_statement(codegen_context : &mut CodegenContext, ast : &StatementAst)
         StatementAst::Var { name, var_type, val } => codegen_var_decl(codegen_context, name, var_type, val),
         StatementAst::If { condition, if_body, else_body } => codegen_if(codegen_context, condition, if_body.as_ref(), else_body.as_deref()),
         StatementAst::While { condition, body } => codegen_while(codegen_context, condition, body),
+        StatementAst::DoWhile { condition, body } => codegen_do_while(codegen_context, condition, body),
         StatementAst::For { init, condition, change, for_body } => codegen_for(codegen_context, init, condition, change, for_body),
         StatementAst::Scope { body } => {
             codegen_scope(codegen_context, body)
@@ -1195,7 +1212,7 @@ fn codegen_function(codegen_context : &mut CodegenContext, name : &str, body: &[
     }
 
     
-    writeln!(codegen_context.asm_buf, "\t.globl	{}", name).unwrap();
+    writeln!(codegen_context.asm_buf, "\t.global	{}", name).unwrap();
     writeln!(codegen_context.asm_buf, "{}:", name).unwrap();
     codegen_context.asm_buf.push_str(FUN_PRELUDE);
     codegen_context.start_function(name, return_type);
