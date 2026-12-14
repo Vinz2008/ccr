@@ -27,6 +27,7 @@ pub(crate) enum Operator {
     Div,
     Rem,
     Cmp, // ==
+    NotEq, // !=
     Equal, // =
     Lower, // <
     Upper,
@@ -47,7 +48,8 @@ pub(crate) enum Token {
     LeftBrace, // {
     RightBrace, // }
     SemiColon, // ;
-    Colon, // ,
+    Comma, // ,
+    Colon, // :
     ThreeDot, // ...
     Return,
     If,
@@ -55,6 +57,7 @@ pub(crate) enum Token {
     While,
     Do,
     For,
+    Goto,
     Type(Type),
     Identifier(Box<str>), // TODO : replace by identifier using a string interner (use FxHashMap, https://github.com/Vinz2008/rustaml/blob/main/src/string_intern.rs or https://matklad.github.io/2020/03/22/fast-simple-rust-interner.html)
     String(Box<str>),
@@ -87,7 +90,7 @@ fn lex_nb(chars : &mut Peekable<Chars<'_>>, tokens : &mut VecDeque<Token>) -> Re
 }
 
 const BINOP_CHARS : &[char] = &[
-    '+', '-', '*', '/', '=', '<', '%', '.'
+    '+', '-', '*', '/', '=', '<', '%', '.', '!'
 ];
 
 const MAX_OP_LEN : usize = 3;
@@ -134,6 +137,7 @@ fn lex_op(chars : &mut Peekable<Chars<'_>>, tokens : &mut VecDeque<Token>) -> Re
         ">" => Operator::Upper,
         "<=" => Operator::LowerEqual,
         ">=" => Operator::UpperEqual,
+        "!=" => Operator::NotEq,
         "++" => Operator::PlusPlus,
         "--" => Operator::MinusMinus,
         "//" => {
@@ -232,6 +236,7 @@ fn lex_identifier(chars : &mut Peekable<Chars<'_>>, tokens : &mut VecDeque<Token
         "while" => Token::While,
         "do" => Token::Do,
         "for" => Token::For,
+        "goto" => Token::Goto,
         _ => Token::Identifier(identifier.into_boxed_str()),
     };
     tokens.push_back(tok);
@@ -311,7 +316,8 @@ pub(crate) fn lex(s : &str) -> Result<VecDeque<Token>, LexerError> {
             ')' => single_char_tok(&mut chars, &mut tokens, Token::RightParen),
             '{' => single_char_tok(&mut chars, &mut tokens, Token::LeftBrace),
             '}' => single_char_tok(&mut chars, &mut tokens, Token::RightBrace),
-            ',' => single_char_tok(&mut chars, &mut tokens, Token::Colon),
+            ',' => single_char_tok(&mut chars, &mut tokens, Token::Comma),
+            ':' => single_char_tok(&mut chars, &mut tokens, Token::Colon),
             ';' => single_char_tok(&mut chars, &mut tokens, Token::SemiColon),
             '#' => lex_cpp_metadata(&mut chars),
             '\'' => lex_char_lit(&mut chars, &mut tokens),

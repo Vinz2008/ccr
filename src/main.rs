@@ -23,7 +23,6 @@ mod messages;
 // TODO : add logical operators
 // TODO : add continue and break
 // TODO : add switch
-// TODO : add goto and labels
 // TODO : add structs
 // TODO : add comma operators (will it create problems when parsing function args ?)
 

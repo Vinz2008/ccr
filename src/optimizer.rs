@@ -31,6 +31,7 @@ fn optimize_binop(binop_expr : &mut ExprAst){
                         BinaryOp::Div => nb_lhs / nb_rhs, // TODO : check for division by 0 here (should also add a check somewhere else because the warning should also be there when optimizations are disabled, but where ? parsing ? codegen ? another checker pass ?)
                         BinaryOp::Rem => nb_lhs % nb_rhs, // TODO : check for division by 0 here 
                         BinaryOp::Cmp => (nb_lhs == nb_rhs) as i128,
+                        BinaryOp::NotEq => (nb_lhs != nb_rhs) as i128,
                         BinaryOp::Lower => (nb_lhs < nb_rhs) as i128,
                         BinaryOp::Upper => (nb_lhs > nb_rhs) as i128,
                         BinaryOp::LowerEqual => (nb_lhs <= nb_rhs) as i128,
@@ -173,6 +174,7 @@ fn optimize_statement(statement : &mut StatementAst) -> StatementChange {
             }
             *body = body_vec.into_boxed_slice();
         }
+        StatementAst::Label { .. } | StatementAst::Goto { .. } => {}
     }
     StatementChange::DoNothing
 }

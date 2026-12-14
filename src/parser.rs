@@ -48,6 +48,7 @@ pub(crate) enum BinaryOp {
     Upper,
     LowerEqual,
     UpperEqual,
+    NotEq,
 }
 
 impl TryFrom<Operator> for BinaryOp {
@@ -66,6 +67,7 @@ impl TryFrom<Operator> for BinaryOp {
             Operator::Upper => BinaryOp::Upper,
             Operator::LowerEqual => BinaryOp::LowerEqual,
             Operator::UpperEqual => BinaryOp::UpperEqual,
+            Operator::NotEq => BinaryOp::NotEq,
             _ => return Err(ParserError::WrongBinOp(value)),
         };
         Ok(binary_op)
@@ -138,6 +140,12 @@ pub(crate) enum StatementAst {
     },
     Scope {
         body : Box<[StatementAst]>,
+    },
+    Label {
+        name : Box<str>,
+    },
+    Goto {
+        label_name : Box<str>,
     }
 }
 
@@ -234,8 +242,7 @@ fn parse_primary(tokens : &mut VecDeque<Token>) -> Result<ExprAst, ParserError> 
     Ok(e)
 }
 
-fn parse_postfix(tokens : &mut VecDeque<Token>) -> Result<ExprAst, ParserError> {
-    let expr = parse_primary(tokens)?;
+fn parse_postfix_inner(tokens : &mut VecDeque<Token>, expr : ExprAst) -> Result<ExprAst, ParserError>{
     let e = match tokens.front(){
         Some(Token::LeftParen) => {
             eat_token!(tokens, Token::LeftParen);
@@ -245,7 +252,7 @@ fn parse_postfix(tokens : &mut VecDeque<Token>) -> Result<ExprAst, ParserError> 
                 if is_first {
                     is_first = false;
                 } else {
-                    eat_token!(tokens, Token::Colon);
+                    eat_token!(tokens, Token::Comma);
                 }
                 let arg = parse_expr(tokens)?;
                 args.push(arg);
@@ -266,6 +273,11 @@ fn parse_postfix(tokens : &mut VecDeque<Token>) -> Result<ExprAst, ParserError> 
     Ok(e)
 }
 
+fn parse_postfix(tokens : &mut VecDeque<Token>) -> Result<ExprAst, ParserError> {
+    let expr = parse_primary(tokens)?;
+    parse_postfix_inner(tokens, expr)
+}
+
 fn parse_unary(tokens : &mut VecDeque<Token>) -> Result<ExprAst, ParserError> {
     if let Some(Token::Operator(op)) = tokens.front().cloned() {
         match op {
@@ -283,7 +295,7 @@ fn parse_unary(tokens : &mut VecDeque<Token>) -> Result<ExprAst, ParserError> {
 fn get_prec(binop : BinaryOp) -> u8 {
     match binop {
         BinaryOp::Equal => 1,
-        BinaryOp::Cmp => 2,
+        BinaryOp::Cmp | BinaryOp::NotEq => 2,
         BinaryOp::Lower | BinaryOp::Upper | BinaryOp::LowerEqual | BinaryOp::UpperEqual => 3,
         BinaryOp::Plus | BinaryOp::Minus => 4,
         BinaryOp::Mult | BinaryOp::Div | BinaryOp::Rem => 5,
@@ -294,7 +306,7 @@ fn is_right_associative(binop : BinaryOp) -> bool {
     match binop {
         BinaryOp::Equal => true,
         BinaryOp::Plus | BinaryOp::Minus | BinaryOp::Mult | BinaryOp::Div 
-        | BinaryOp::Rem | BinaryOp::Cmp | BinaryOp::Lower | BinaryOp::Upper | BinaryOp::LowerEqual | BinaryOp::UpperEqual => false,
+        | BinaryOp::Rem | BinaryOp::Cmp | BinaryOp::NotEq | BinaryOp::Lower | BinaryOp::Upper | BinaryOp::LowerEqual | BinaryOp::UpperEqual => false,
     }
 }
 
@@ -363,7 +375,7 @@ fn _parse_var_name_decl(tokens : &mut VecDeque<Token>, var_decl : &mut VarDecl) 
                         if is_first {
                             is_first = false;
                         } else {
-                            eat_token!(tokens, Token::Colon);
+                            eat_token!(tokens, Token::Comma);
                         }
                         match tokens.front(){
                             Some(Token::ThreeDot) => {
@@ -499,8 +511,17 @@ fn parse_for(tokens : &mut VecDeque<Token>) -> Result<StatementAst, ParserError>
     })
 }
 
+fn parse_goto(tokens : &mut VecDeque<Token>) -> Result<StatementAst, ParserError> {
+    eat_token!(tokens, Token::Goto);
+    let label_name = eat_token!(tokens, Token::Identifier(s), s);
+    
+    Ok(StatementAst::Goto {
+        label_name,
+    })
+}
+
 fn parse_statement(tokens : &mut VecDeque<Token>) -> Result<StatementAst, ParserError> {
-    let t = tokens.front().ok_or(ParserError::UnexpectedEof)?;
+    let t = tokens.front().ok_or(ParserError::UnexpectedEof)?.clone();
     let mut need_semicolon = true;
     let statement = match t {
         Token::Return => {
@@ -531,6 +552,24 @@ fn parse_statement(tokens : &mut VecDeque<Token>) -> Result<StatementAst, Parser
             need_semicolon = false;
             parse_scope(tokens)?
         }
+        Token::Identifier(s) => {
+            pass_token(tokens)?;
+            let e = match tokens.front(){
+                Some(Token::Colon) => {
+                    pass_token(tokens)?;
+                    return Ok(StatementAst::Label { name: s })
+                },
+                Some(_) => {
+                    let id = parse_identifier(tokens, s)?;
+                    parse_postfix_inner(tokens, id)?
+                } 
+                None => parse_identifier(tokens, s)?,
+            };
+            StatementAst::Expr(e)
+        }
+        Token::Goto => {
+            parse_goto(tokens)?
+        }
         _ => StatementAst::Expr(parse_expr(tokens)?),
     };
     if need_semicolon {
@@ -550,7 +589,7 @@ fn parse_top_level_decl(tokens : &mut VecDeque<Token>, t : Type) -> Result<TopLe
         if is_first {
             is_first = false;
         } else {
-            eat_token!(tokens, Token::Colon);
+            eat_token!(tokens, Token::Comma);
         }
         match tokens.front(){
             Some(Token::ThreeDot) => {

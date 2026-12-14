@@ -13,6 +13,7 @@ use crate::{lexer::Operator, parser::{Arg, BinaryOp, ExprAst, PostfixOp, SizeofA
 #[derive(Debug)]
 pub(crate) enum CodegenError {
     VarNotFound(Box<str>),
+    LabelNotFound(Box<str>),
     VarAlreadyExists(Box<str>),
 }
 
@@ -222,6 +223,7 @@ struct CodegenContext {
     scopes : Vec<Scope>,
     str_idx : u32,
     strs_to_emit : Vec<Box<str>>,
+    goto_labels : FxHashMap<Box<str>, u32>,
 }
 
 const fn init_used_regs() -> [bool; Reg::Count as usize] {
@@ -250,6 +252,7 @@ impl CodegenContext {
             next_idx: 0,
             strs_to_emit: Vec::new(),
             str_idx: 0,
+            goto_labels: FxHashMap::default(),
         }
     }
 
@@ -283,11 +286,15 @@ impl CodegenContext {
         next
     }
 
-    fn next_label_str(&mut self) -> ArrayString<LABEL_MAX_SIZE> {
+    fn label_from_idx(label_idx : u32) -> ArrayString<LABEL_MAX_SIZE> {
         let mut label_str = ArrayString::<LABEL_MAX_SIZE>::new();
-        let label_idx = self.next_idx();
         write!(&mut label_str, "{}{}", LABEL_PREFIX, label_idx).unwrap();
         label_str
+    }
+
+    fn next_label_str(&mut self) -> ArrayString<LABEL_MAX_SIZE> {
+        let label_idx = self.next_idx();
+        Self::label_from_idx(label_idx)
     }
 
     fn unused_value(&mut self, val : Value){
@@ -344,6 +351,7 @@ impl CodegenContext {
         self.used_regs = init_used_regs();
         self.this_fun_used_regs = init_used_regs();
         self.asm_buf.current_fun = Some(String::new());
+        self.goto_labels.clear();
     }
 
     fn end_function(&mut self) -> String {
@@ -699,7 +707,7 @@ fn codegen_binop(codegen_context : &mut CodegenContext, lhs : &ExprAst, op : Bin
         BinaryOp::Plus => "add",
         BinaryOp::Minus => "sub",
         BinaryOp::Mult => "imul",
-        BinaryOp::Cmp | BinaryOp::Lower | BinaryOp::Upper | BinaryOp::LowerEqual | BinaryOp::UpperEqual => "cmp",
+        BinaryOp::Cmp | BinaryOp::NotEq | BinaryOp::Lower | BinaryOp::Upper | BinaryOp::LowerEqual | BinaryOp::UpperEqual => "cmp",
         BinaryOp::Equal | BinaryOp::Div | BinaryOp::Rem  => unreachable!(),
     };
 
@@ -1157,6 +1165,20 @@ fn codegen_for(codegen_context : &mut CodegenContext, init : &StatementAst, cond
     Ok(())
 }
 
+fn codegen_label(codegen_context : &mut CodegenContext, name : &str){
+    let label_idx = codegen_context.next_idx();
+    let label_str = CodegenContext::label_from_idx(label_idx);
+    codegen_context.goto_labels.insert(Box::from(name), label_idx);
+    writeln!(codegen_context.asm_buf, "{}:", label_str).unwrap();
+}
+
+fn codegen_goto(codegen_context : &mut CodegenContext, name : &str) -> Result<(), CodegenError> {
+    let label_idx = *codegen_context.goto_labels.get(name).ok_or_else(|| CodegenError::LabelNotFound(Box::from(name)))?;
+    let label_str = CodegenContext::label_from_idx(label_idx);
+    writeln!(codegen_context.asm_buf, "\tjmp {}", label_str).unwrap();
+    Ok(())
+}
+
 fn codegen_statement(codegen_context : &mut CodegenContext, ast : &StatementAst) -> Result<(), CodegenError> {
     match ast {
         StatementAst::Return(val) => codegen_return(codegen_context, val),
@@ -1173,6 +1195,14 @@ fn codegen_statement(codegen_context : &mut CodegenContext, ast : &StatementAst)
             codegen_context.unused_value(val);
             Ok(())
         },
+        StatementAst::Label { name } => {
+            codegen_label(codegen_context, name);
+            Ok(())
+        }
+        StatementAst::Goto { label_name } => {
+            codegen_goto(codegen_context, label_name)?;
+            Ok(())
+        }
     }
 }
 
