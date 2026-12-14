@@ -8,6 +8,8 @@ use crate::{lexer::Operator, parser::{Arg, BinaryOp, ExprAst, PostfixOp, SizeofA
 
 // TODO : split this file in multiple files (maybe have a codegen/ folder)
 
+// TODO : add a flag to add comments like "# start of codegen [AST NODE] [INFOS]"
+
 #[derive(Debug)]
 pub(crate) enum CodegenError {
     VarNotFound(Box<str>),
@@ -837,8 +839,6 @@ fn codegen_function_call(codegen_context : &mut CodegenContext, fun : &ExprAst, 
 
     let expr_type = fun.get_type(&codegen_context.vars);
     let proto_fun_type = get_function_type(&expr_type)?;
-    let ret_type = proto_fun_type.ret_type;
-    let asm_ret_type = asm_type_from_type(&ret_type);
     let proto_args_types = proto_fun_type.args_type;
     let proto_args_asm_types = proto_args_types.iter().map(asm_type_from_type).collect::<Box<_>>();
 
@@ -849,6 +849,7 @@ fn codegen_function_call(codegen_context : &mut CodegenContext, fun : &ExprAst, 
             if reg == ARG_REGS[reg_idx] {
                 continue;
             }
+            // TODO : shouldn't I just push them on the stack instead ? (would lower register pressure)
             let replacement_reg = codegen_context.next_reg().unwrap();
             emit_mov(codegen_context, &WriteVal::Reg(replacement_reg), Value::Reg(reg), args_asm_types[pos]);
             args_values[pos] = Value::Reg(replacement_reg);
@@ -858,13 +859,24 @@ fn codegen_function_call(codegen_context : &mut CodegenContext, fun : &ExprAst, 
 
     if let Some(pos) = args_values.iter().position(|e| e == &Value::Reg(Reg::Rax)){
         let replacement_reg = codegen_context.next_reg().unwrap();
-        emit_mov(codegen_context, &WriteVal::Reg(replacement_reg), Value::Reg(Reg::Rax), asm_ret_type);
+        emit_mov(codegen_context, &WriteVal::Reg(replacement_reg), Value::Reg(Reg::Rax), args_asm_types[pos]);
         args_values[pos] = Value::Reg(replacement_reg);
     }
 
     for (arg_idx, arg) in args_values.iter_mut().enumerate() {
-        *arg = codegen_cast(codegen_context, arg.clone(), &args_types[arg_idx], &proto_args_types[arg_idx]);
-        emit_mov(codegen_context, &WriteVal::Reg(ARG_REGS[arg_idx]), arg.clone(), proto_args_asm_types[arg_idx]);
+        let arg_asm_type = if proto_fun_type.is_variadic {
+            // TODO : extend types, for ex char becomes ints, etc (do the conversions necessary for the ABI/conventions)
+            args_asm_types[arg_idx]
+        } else {
+            *arg = codegen_cast(codegen_context, arg.clone(), &args_types[arg_idx], &proto_args_types[arg_idx]);
+            proto_args_asm_types[arg_idx]
+        };
+        emit_mov(codegen_context, &WriteVal::Reg(ARG_REGS[arg_idx]), arg.clone(), arg_asm_type);
+    }
+
+    if proto_fun_type.is_variadic {
+        // TODO : put the number of SSE args in the eax
+        emit_binary_instr(codegen_context, "xor", &WriteVal::Reg(Reg::Rax), &Value::Reg(Reg::Rax), AsmType::Dword);
     }
 
     // there is also rax, and the args reg, but they are moved if already used, so I need to save only these ones
@@ -906,7 +918,18 @@ fn codegen_function_call(codegen_context : &mut CodegenContext, fun : &ExprAst, 
 }
 
 fn codegen_string(codegen_context : &mut CodegenContext, str : &str) -> Value {
-    codegen_context.strs_to_emit.push(Box::from(str));
+    let mut unescaped_str = String::with_capacity(str.len());
+    let mut iter = str.chars();
+    while let Some(c) = iter.next(){
+        match c {
+            '\n' => unescaped_str.push_str("\\n"),
+            '\t' => unescaped_str.push_str("\\t"),
+            '\r' => unescaped_str.push_str("\\r"),
+            // TODO escape others, see lex_char_inner
+            _ => unescaped_str.push(c),
+        }
+    }
+    codegen_context.strs_to_emit.push(Box::from(unescaped_str.as_str()));
     let new_reg = codegen_context.next_reg().unwrap();
     let label_str = format!(".Lstr{}", codegen_context.next_str_idx());
     let str_mem = MemAddr::Offset { reg: Reg::Rip, off: Offset::Label(label_str.into_boxed_str()) };
@@ -1166,7 +1189,7 @@ const CALLEE_SAVED_REGS : &[Reg] = &[
 ];
 
 // TODO : add .type	[FUNCTION NAME], @function and add .size [FUNCTION NAME], .-[FUNCTION NAME] like in gcc
-fn codegen_function(codegen_context : &mut CodegenContext, name : &str, body: &[StatementAst], return_type : &Type, args : &[Arg]) -> Result<(), CodegenError> {
+fn codegen_function(codegen_context : &mut CodegenContext, name : &str, body: &[StatementAst], return_type : &Type, args : &[Arg], is_variadic : bool) -> Result<(), CodegenError> {
     if args.len() > MAX_ARGS {
         panic!("too much args"); // TODO : remove maximum (pass on the stack ? see amd64 c abi)
     }
@@ -1241,24 +1264,26 @@ fn codegen_function(codegen_context : &mut CodegenContext, name : &str, body: &[
     codegen_context.vars.insert(Box::from(name), Var { var_type: Type::Function(Box::new(FunctionType {
         ret_type: return_type.clone(),
         args_type,
+        is_variadic
     })), stack_offset: None });
 
     Ok(())
 }
 
-fn codegen_func_proto(codegen_context : &mut CodegenContext, name : &str, return_type : &Type, args : &[Arg]){
+fn codegen_func_proto(codegen_context : &mut CodegenContext, name : &str, return_type : &Type, args : &[Arg], is_variadic : bool){
     let args_type = args.iter().map(|arg| arg.arg_type.clone()).collect::<Box<[_]>>();
     codegen_context.vars.insert(Box::from(name), Var { var_type: Type::Function(Box::new(FunctionType {
         ret_type: return_type.clone(),
         args_type,
+        is_variadic,
     })), stack_offset: None });
 }
 
 fn codegen_toplevel(codegen_context : &mut CodegenContext, top_level_ast : &TopLevelAst) -> Result<(), CodegenError> {
     match top_level_ast {
-        TopLevelAst::Function { name, body, return_type, args } => codegen_function(codegen_context, name, body, return_type, args),
-        TopLevelAst::FuncProto { name, args, return_type } => {
-            codegen_func_proto(codegen_context, name, return_type, args);
+        TopLevelAst::Function { name, body, return_type, args, is_variadic } => codegen_function(codegen_context, name, body, return_type, args, *is_variadic),
+        TopLevelAst::FuncProto { name, args, return_type, is_variadic } => {
+            codegen_func_proto(codegen_context, name, return_type, args, *is_variadic);
             Ok(())
         },
     }

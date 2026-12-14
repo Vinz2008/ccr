@@ -6,6 +6,7 @@ use crate::{codegen::{Var, type_size}, parser::{BinaryOp, ExprAst}};
 pub(crate) struct FunctionType {
     pub ret_type: Type,
     pub args_type : Box<[Type]>,
+    pub is_variadic : bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

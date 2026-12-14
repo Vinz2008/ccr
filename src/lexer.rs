@@ -48,6 +48,7 @@ pub(crate) enum Token {
     RightBrace, // }
     SemiColon, // ;
     Colon, // ,
+    ThreeDot, // ...
     Return,
     If,
     Else,
@@ -85,10 +86,10 @@ fn lex_nb(chars : &mut Peekable<Chars<'_>>, tokens : &mut VecDeque<Token>) -> Re
 }
 
 const BINOP_CHARS : &[char] = &[
-    '+', '-', '*', '/', '=', '<', '%'
+    '+', '-', '*', '/', '=', '<', '%', '.'
 ];
 
-const MAX_OP_LEN : usize = 2;
+const MAX_OP_LEN : usize = 3;
 
 fn lex_single_line_comment(chars : &mut Peekable<Chars<'_>>) -> Result<(), LexerError>{
     while let Some(c) = chars.peek() && *c != '\n' {
@@ -140,6 +141,11 @@ fn lex_op(chars : &mut Peekable<Chars<'_>>, tokens : &mut VecDeque<Token>) -> Re
         "/*" => {
             return lex_multi_line_comment(chars);
         }
+        "..." => {
+            tokens.push_back(Token::ThreeDot);
+            return Ok(());
+        }
+        // TODO : '.' operator
         op => return Err(LexerError::UnknownOp(Box::from(op))),
     };
     
@@ -165,7 +171,7 @@ fn pass_space(chars : &mut Peekable<Chars<'_>>) -> Result<(), LexerError> {
     Ok(())
 }
 
-// TODO : maybe refactor the lexing of the type (should I check the grammar for it ? should it be more in parsing instead ?)
+// TODO : move the parsing of types to the parsing part
 
 fn lex_identifier_for_type(chars : &mut Peekable<Chars<'_>>) -> Result<String, LexerError> {
     pass_space(chars)?;

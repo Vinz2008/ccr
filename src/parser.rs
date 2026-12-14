@@ -150,11 +150,13 @@ pub(crate) enum TopLevelAst {
         args : Box<[Arg]>,
         body: Box<[StatementAst]>,
         return_type : Type,
+        is_variadic : bool,
     },
     FuncProto {
         name: Box<str>,
         args : Box<[Arg]>,
         return_type : Type,
+        is_variadic : bool,
     }
 }
 
@@ -331,7 +333,7 @@ fn parse_expr(tokens : &mut VecDeque<Token>) -> Result<ExprAst, ParserError> {
 struct VarDecl {
     name : Box<str>,
     arr_len : Option<u64>, // TODO : use this
-    function_args : Option<Vec<Type>>, // for (*a) case
+    function_args_and_variadic : Option<(Vec<Type>, bool)>, // for (*a) case
 
 }
 
@@ -351,6 +353,7 @@ fn _parse_var_name_decl(tokens : &mut VecDeque<Token>, var_decl : &mut VarDecl) 
                     eat_token!(tokens, Token::LeftParen);
                     // TODO : really parse type args and get them (also need to change the var_type)
                     let mut args = Vec::new();
+                    let mut is_variadic = false;
                     let mut is_first = true;
                     while let Some(t) = tokens.front() && !matches!(t, Token::RightParen) {
                         if is_first {
@@ -358,11 +361,20 @@ fn _parse_var_name_decl(tokens : &mut VecDeque<Token>, var_decl : &mut VarDecl) 
                         } else {
                             eat_token!(tokens, Token::Colon);
                         }
-                        let arg_type = eat_token!(tokens, Token::Type(t), t);
-                        args.push(arg_type);
+                        match tokens.front(){
+                            Some(Token::ThreeDot) => {
+                                is_variadic = true;
+                                pass_token(tokens)?;
+                                break;
+                            },
+                            _ => {
+                                let arg_type = eat_token!(tokens, Token::Type(t), t);
+                                args.push(arg_type);
+                            },
+                        }
                     }
                     eat_token!(tokens, Token::RightParen);
-                    var_decl.function_args = Some(args);
+                    var_decl.function_args_and_variadic = Some((args, is_variadic));
                 }
                 _ => return Err(ParserError::UnexpectedTok(t)),
             }
@@ -381,10 +393,11 @@ fn parse_var_name_decl(tokens : &mut VecDeque<Token>) -> Result<VarDecl, ParserE
 fn parse_var_decl(tokens : &mut VecDeque<Token>, mut var_type : Type) -> Result<StatementAst, ParserError> {
     let var_decl = parse_var_name_decl(tokens)?;
     let ident_str = var_decl.name;
-    if let Some(args_type) = var_decl.function_args {
+    if let Some((args_type, is_variadic)) = var_decl.function_args_and_variadic {
         let fun_type = FunctionType { 
             ret_type: var_type,
             args_type: args_type.into_boxed_slice(),
+            is_variadic,
         };
         var_type = Type::Ptr(Box::new(Type::Function(Box::new(fun_type))));
     }
@@ -509,6 +522,7 @@ fn parse_top_level_decl(tokens : &mut VecDeque<Token>, t : Type) -> Result<TopLe
     let ident_str = eat_token!(tokens, Token::Identifier(s), s);
     eat_token!(tokens, Token::LeftParen);
     let mut args = Vec::new();
+    let mut is_variadic = false;
     let mut is_first = true;
     while let Some(t) = tokens.front() && !matches!(t, Token::RightParen) {
         if is_first {
@@ -516,9 +530,18 @@ fn parse_top_level_decl(tokens : &mut VecDeque<Token>, t : Type) -> Result<TopLe
         } else {
             eat_token!(tokens, Token::Colon);
         }
-        let arg_type = eat_token!(tokens, Token::Type(t), t);
-        let arg_name = eat_token!(tokens, Token::Identifier(s), s);
-        args.push(Arg { name: arg_name, arg_type });
+        match tokens.front(){
+            Some(Token::ThreeDot) => {
+                is_variadic = true;
+                pass_token(tokens)?;
+                break;
+            },
+            _ => {
+                let arg_type = eat_token!(tokens, Token::Type(t), t);
+                let arg_name = eat_token!(tokens, Token::Identifier(s), s);
+                args.push(Arg { name: arg_name, arg_type });
+            },
+        }
     }
     eat_token!(tokens, Token::RightParen);
     match tokens.front(){
@@ -527,7 +550,8 @@ fn parse_top_level_decl(tokens : &mut VecDeque<Token>, t : Type) -> Result<TopLe
             return Ok(TopLevelAst::FuncProto { 
                 name: ident_str,
                 return_type: t, 
-                args: args.into_boxed_slice(), 
+                args: args.into_boxed_slice(),
+                is_variadic,
             });
         }
         Some(_) => {
@@ -546,6 +570,7 @@ fn parse_top_level_decl(tokens : &mut VecDeque<Token>, t : Type) -> Result<TopLe
         body: statements.into_boxed_slice(),
         return_type: t,
         args: args.into_boxed_slice(),
+        is_variadic,
     })
 }
 

@@ -203,7 +203,7 @@ pub(crate) fn optimize(ast : &mut Vec<TopLevelAst>, opt_level : OptLevel){
     for a in ast {
         match a {
             TopLevelAst::FuncProto { .. } => {},
-            TopLevelAst::Function { name: _, args: _, body, return_type: _ } => {
+            TopLevelAst::Function { name: _, args: _, body, return_type: _, is_variadic: _ } => {
                 optimize_function(body);
             }
         }
