@@ -1,9 +1,38 @@
-use std::ops::Range;
+use std::{fs, ops::Range};
 
 use ariadne::{ColorGenerator, Label, Report, ReportKind, Source};
 use arrayvec::ArrayString;
 
-use crate::lexer::LexerError;
+use crate::lexer::{LexerErrData, LexerError};
+
+fn get_lines_pos(s : &str) -> Vec<usize> {
+    let mut res = Vec::new();
+    for (char_idx, c) in s.chars().enumerate() {
+        if c == '\n' {
+            res.push(char_idx);
+        }
+    }
+    res
+}
+
+fn line_infos_to_range(lines_pos : &[usize], line_nb : u32) -> Range<usize> {
+    // TODO : improve the range
+    if line_nb == 0 {
+        return 0..0; // is in the # 0 ... at the start
+    }
+    let line_start = lines_pos[line_nb as usize - 2]+1;
+    let line_end = *lines_pos.get(line_nb as usize - 1).unwrap_or(&line_start);
+    line_start..line_end
+}
+
+fn get_range(filename : &str, line_nb : u32) -> (Range<usize>, String) {
+    dbg!((filename, line_nb));
+    let content = fs::read_to_string(filename).expect("file no longer here");
+    let lines_pos = get_lines_pos(&content);
+
+    let range = line_infos_to_range(&lines_pos, line_nb);
+    (range, content)
+}
 
 struct BasicInfos<'a> {
     filename : &'a str,
@@ -36,32 +65,33 @@ fn make_char_printable(c : char) -> ArrayString<4> {
     s
 }
 
-pub(crate) fn print_lexer_error(lexer_err : LexerError, filename : &str, content : &str){
+pub(crate) fn print_lexer_error(lexer_err : LexerError){
+    let (range, content) = get_range(&lexer_err.filename, lexer_err.line_nb);
     let basic_infos = BasicInfos {
-        filename,
-        content,
-        range: 0..0, // TODO : make this work (will need to improve the parsing of the preprocess output with # [FILENAME] to count better the lines (also see when macros generate multi lines outputs))
+        filename: &lexer_err.filename,
+        content: &content,
+        range, // TODO : make this work (will need to improve the parsing of the preprocess output with # [FILENAME] to count better the lines (also see when macros generate multi lines outputs))
     };
-    let (message, label) = match lexer_err {
-        LexerError::UnexpectedEof => {
+    let (message, label) = match lexer_err.err_data {
+        LexerErrData::UnexpectedEof => {
             ("Unexpected end of file".to_string(), "Expected some following chars in the syntax, but the file has finished without it")
         }
-        LexerError::WrongChar { expected, got } => {
+        LexerErrData::WrongChar { expected, got } => {
             let expected_print = make_char_printable(expected);
             let got_print = make_char_printable(got);
             (format!("expected '{}' but got '{}'", expected_print, got_print), "You typed something wrong, fix it")
         }
-        LexerError::UnexpectedChar(c) => {
+        LexerErrData::UnexpectedChar(c) => {
             let c_print = make_char_printable(c);
             (format!("Unexpected char '{}'", c_print), "Remove this character now")
         }
-        LexerError::UnknownOp(op) => {
+        LexerErrData::UnknownOp(op) => {
             (format!("Unknown op '{}'", op), "This op is not a valid one") // TODO : suggest the nearest one
         },
-        LexerError::TooLongNumber { nb } => {
+        LexerErrData::TooLongNumber { nb } => {
             (format!("Too big number '{}'", nb), "This number is too lib for a literal (the biggest is the maximum of a signed 64 bit integer : 9223372036854775807)")
         }
-        LexerError::WrongType(t) => {
+        LexerErrData::WrongType(t) => {
             (format!("wrong type name : '{}'", t), "This type doesn't exist, either you mistyped the name, or you need to define/include the type")
         }
     };

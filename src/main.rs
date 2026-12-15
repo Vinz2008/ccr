@@ -33,7 +33,7 @@ fn main() -> ExitCode {
     let tokens = match lex(&preprocessed_contents){
         Ok(tokens) => tokens,
         Err(e) => {
-            print_lexer_error(e, &options.source_file, &contents);
+            print_lexer_error(e);
             return ExitCode::FAILURE;
         },
     };
