@@ -927,8 +927,7 @@ fn codegen_function_call(codegen_context : &mut CodegenContext, fun : &ExprAst, 
 
 fn codegen_string(codegen_context : &mut CodegenContext, str : &str) -> Value {
     let mut unescaped_str = String::with_capacity(str.len());
-    let mut iter = str.chars();
-    while let Some(c) = iter.next(){
+    for c in str.chars(){
         match c {
             '\n' => unescaped_str.push_str("\\n"),
             '\t' => unescaped_str.push_str("\\t"),
