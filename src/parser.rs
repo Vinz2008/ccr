@@ -1,6 +1,6 @@
 use std::collections::VecDeque;
 
-use crate::{lexer::{Operator, Token}, types::{FunctionType, Type}};
+use crate::{lexer::{Operator, Token}, types::{FunctionType, IntegerType, Sign, Type}};
 
 #[derive(Debug)]
 pub(crate) enum ParserError {
@@ -204,12 +204,99 @@ fn pass_token(tokens : &mut VecDeque<Token>) -> Result<Token, ParserError> {
     tokens.pop_front().ok_or(ParserError::UnexpectedEof)
 }
 
+#[derive(Debug, Clone, Copy)]
+enum TypeWidth {
+    Short,
+    Long,
+}
+
+#[derive(Debug, Clone, Copy)]
+enum BaseType {
+    Char,
+    Int,
+}
+
+fn parse_int_type(tokens : &mut VecDeque<Token>) -> Result<Type, ParserError>{
+    let mut sign = None;
+    let mut width = None;
+    let mut base_type = None;
+    while let Some(tok) = tokens.front() {
+        match tok {
+            Token::Signed => {
+                pass_token(tokens)?;
+                sign = Some(Sign::Signed);
+            },
+            Token::Unsigned => {
+                pass_token(tokens)?;
+                sign = Some(Sign::Unsigned);
+            },
+            Token::Short => {
+                pass_token(tokens)?;
+                width = Some(TypeWidth::Short);
+            },
+            Token::Long => {
+                pass_token(tokens)?;
+                width = Some(TypeWidth::Long);
+            },
+            Token::Int => {
+                pass_token(tokens)?;
+                base_type = Some(BaseType::Int);
+            },
+            Token::Char => {
+                pass_token(tokens)?;
+                base_type = Some(BaseType::Char);
+            },
+            _ => break,
+        }
+    }
+    let default_sign = Sign::Signed;
+    let parsed_type = match (width, base_type){
+        (None, Some(BaseType::Int)) => Type::Integer(sign.unwrap_or(default_sign), IntegerType::Int),
+        (Some(TypeWidth::Short), Some(BaseType::Int) | None) => Type::Integer(sign.unwrap_or(default_sign), IntegerType::Short),
+        (Some(TypeWidth::Long), Some(BaseType::Int) | None) => Type::Integer(sign.unwrap_or(default_sign), IntegerType::Long),
+        // TODO : what should be the default signedness for char ?
+        (None, Some(BaseType::Char)) => Type::Integer(sign.unwrap_or(default_sign), IntegerType::Char),
+        _ => panic!("invalid combination for type sign, width and type for an integer type : {:?}, {:?}, {:?}", sign, width, base_type) // TODO : do real error handling
+    };
+    Ok(parsed_type)
+}
+
+fn parse_type(tokens : &mut VecDeque<Token>) -> Result<Type, ParserError> {
+    // TODO : make the const markers really work
+    if let Some(Token::Const) = tokens.front() {
+        pass_token(tokens)?;
+    }
+    
+    let tok = tokens.front().ok_or(ParserError::UnexpectedEof)?.clone();
+    let mut parsed_type = match tok {
+        Token::Signed | Token::Unsigned | Token::Short | Token::Long | Token::Int | Token::Char => parse_int_type(tokens)?,
+        Token::Float | Token::Double => todo!(), // TODO
+        Token::Void => {
+            pass_token(tokens)?;
+            // TODO : should error if signedness is specified (signed or unsigned)
+            Type::Void
+        }
+        _ => return Err(ParserError::UnexpectedTok(tok)),
+    };
+    while let Some(tok) = tokens.front() && matches!(tok, Token::Operator(Operator::Mult)) {
+        pass_token(tokens)?;
+        parsed_type = Type::Ptr(Box::new(parsed_type));
+    }
+    Ok(parsed_type)
+}
+
+fn is_type_start(tok : &Token) -> bool {
+    matches!(tok, 
+        Token::Char | Token::Const | Token::Double | Token::Float | Token::Int | Token::Long | Token::Short | Token::Signed | Token::Unsigned | Token::Void
+    )
+}
+
 fn parse_sizeof(tokens : &mut VecDeque<Token>) -> Result<ExprAst, ParserError> {
     eat_token!(tokens, Token::LeftParen);
     // TODO : generate a dedicated ast node instead ? (to improve error messages ? to then check the validity during codegen ? for ex sizeof(void) makes no sense)
     let sizeof_arg = match tokens.front() {
-        Some(Token::Type(_)) => {
-            let t = eat_token!(tokens, Token::Type(t), t);
+        Some(tok) if is_type_start(tok) => {
+            let t = parse_type(tokens)?;
             SizeofArg::Type(t)
         },
         _ => {
@@ -234,7 +321,7 @@ fn parse_primary(tokens : &mut VecDeque<Token>) -> Result<ExprAst, ParserError> 
     let e = match t {
         Token::Number(nb) => ExprAst::Number(nb),
         Token::Identifier(ident) => parse_identifier(tokens, ident)?,
-        Token::Char(c) => ExprAst::Char(c),
+        Token::CharLit(c) => ExprAst::Char(c),
         Token::LeftParen => {
             let expr = parse_expr(tokens)?;
             eat_token!(tokens, Token::RightParen);
@@ -388,7 +475,7 @@ fn _parse_var_name_decl(tokens : &mut VecDeque<Token>, var_decl : &mut VarDecl) 
                                 break;
                             },
                             _ => {
-                                let arg_type = eat_token!(tokens, Token::Type(t), t);
+                                let arg_type = parse_type(tokens)?;
                                 args.push(arg_type);
                             },
                         }
@@ -532,9 +619,9 @@ fn parse_statement(tokens : &mut VecDeque<Token>) -> Result<StatementAst, Parser
             pass_token(tokens)?;
             StatementAst::Return(parse_expr(tokens)?)
         },
-        Token::Type(t) => {
+        tok if is_type_start(&tok) => {
+            let t = parse_type(tokens)?;
             let t = t.clone();
-            pass_token(tokens)?;
             parse_var_decl(tokens, t)?
         },
         Token::If => {
@@ -602,7 +689,7 @@ fn parse_top_level_decl(tokens : &mut VecDeque<Token>, t : Type) -> Result<TopLe
                 break;
             },
             _ => {
-                let arg_type = eat_token!(tokens, Token::Type(t), t);
+                let arg_type = parse_type(tokens)?;
                 let arg_name = eat_token!(tokens, Token::Identifier(s), s);
                 args.push(Arg { name: arg_name, arg_type });
             },
@@ -639,11 +726,10 @@ fn parse_top_level_decl(tokens : &mut VecDeque<Token>, t : Type) -> Result<TopLe
     })
 }
 
-// TODO : when doing type parsing, check the grammar (for ex long unsigned int or long long are valid c types)
-
 fn parse_typedef(tokens : &mut VecDeque<Token>) -> Result<TopLevelAst, ParserError> {
     // TODO : after moving type parsing to the parser stage, make the parse_type function also parse type declaration like struct { ... } to be used like typedef struct ... { ... } name;
-    let typedef_type = eat_token!(tokens, Token::Type(t), t);
+    eat_token!(tokens, Token::Typedef);
+    let typedef_type = parse_type(tokens)?;
     let typedef_name = eat_token!(tokens, Token::Identifier(s), s);
     eat_token!(tokens, Token::SemiColon);
     Ok(TopLevelAst::Typedef { 
@@ -653,9 +739,10 @@ fn parse_typedef(tokens : &mut VecDeque<Token>) -> Result<TopLevelAst, ParserErr
 }
 
 fn parse_top_level(tokens : &mut VecDeque<Token>) -> Result<TopLevelAst, ParserError> {
-    let t = pass_token(tokens)?;
+    let t = tokens.front().ok_or(ParserError::UnexpectedEof)?.clone();
     match t {
-        Token::Type(t) => {
+        tok if is_type_start(&tok) => {
+            let t = parse_type(tokens)?;
             parse_top_level_decl(tokens, t)
         },
         Token::Typedef => {
@@ -663,6 +750,7 @@ fn parse_top_level(tokens : &mut VecDeque<Token>) -> Result<TopLevelAst, ParserE
         }
         Token::Extern => {
             // TODO : after adding global vars, add flag to pass to specify extern
+            pass_token(tokens)?;
             parse_top_level(tokens)
         }
         _ => Err(ParserError::UnexpectedTok(t)),

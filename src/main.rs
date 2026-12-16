@@ -34,7 +34,10 @@ fn main() -> ExitCode {
     let preprocessed_contents = preprocess(&contents);
     let tokens = match lex(&preprocessed_contents){
         Ok(tokens) => tokens,
-        Err(e) => {
+        Err(mut e) => {
+            if e.filename.as_ref() == "<stdin>" {
+                e.filename = options.source_file.to_string().into_boxed_str();
+            }
             print_lexer_error(e);
             return ExitCode::FAILURE;
         },

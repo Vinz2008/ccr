@@ -16,7 +16,6 @@ pub(crate) enum LexerErrData {
         nb : Box<str>,
     },
     UnknownOp(Box<str>),
-    WrongType(Box<str>),
 }
 
 #[derive(Debug)]
@@ -59,7 +58,7 @@ pub(crate) enum Operator {
 pub(crate) enum Token {
     Number(i128),
     Operator(Operator),
-    Char(char),
+    CharLit(char),
     LeftParen, // ( 
     RightParen, // )
     LeftBrace, // {
@@ -77,7 +76,16 @@ pub(crate) enum Token {
     Goto,
     Extern,
     Typedef,
-    Type(Type),
+    Char,
+    Const,
+    Double,
+    Float,
+    Int,
+    Long,
+    Short,
+    Signed,
+    Unsigned,
+    Void,
     Identifier(Box<str>), // TODO : replace by identifier using a string interner (use FxHashMap, https://github.com/Vinz2008/rustaml/blob/main/src/string_intern.rs or https://matklad.github.io/2020/03/22/fast-simple-rust-interner.html)
     String(Box<str>),
 }
@@ -150,6 +158,14 @@ fn lex_multi_line_comment(context : &mut LexerContext) -> Result<(), LexerError>
 
 fn lex_op(context : &mut LexerContext) -> Result<(), LexerError> {
     let mut binop : ArrayString<MAX_OP_LEN> = ArrayString::new();
+    // special case for *, because there is sometimes it is used as * in types for pointers
+    if let Some(&c) = context.chars.peek() && c == '*' {
+        // TODO : make Operator::Mult Token::Star instead (because it is not only the mult op, it can also be for pointers)
+        pass_char(context)?;
+        context.tokens.push_back(Token::Operator(Operator::Mult));
+        return Ok(());
+    }
+
     while let Some(&c) = context.chars.peek() && BINOP_CHARS.contains(&c){
         pass_char(context)?;
         binop.try_push(c).map_err(|_| LexerError::new(LexerErrData::UnknownOp(format!("{}{}", binop, c).into_boxed_str()), context))?;
@@ -189,7 +205,8 @@ fn lex_op(context : &mut LexerContext) -> Result<(), LexerError> {
     Ok(())
 }
 
-fn lex_identifier_inner(context : &mut LexerContext) -> Result<String, LexerError> {
+
+fn lex_identifier(context : &mut LexerContext) -> Result<(), LexerError>{
     let mut identifier = String::new();
     let mut c = context.chars.peek().copied();
     while let Some('a'..='z' | 'A'..='Z' | '_' | '0'..='9') = c {
@@ -197,70 +214,18 @@ fn lex_identifier_inner(context : &mut LexerContext) -> Result<String, LexerErro
         identifier.push(c.unwrap());
         c = context.chars.peek().copied();
     }
-    Ok(identifier)
-}
 
-fn pass_space(context : &mut LexerContext) -> Result<(), LexerError> {
-    while let Some(c) = context.chars.peek().copied() && c.is_whitespace() {
-        pass_char(context)?;
-    }
-    Ok(())
-}
-
-// TODO : move the parsing of types to the parsing part
-
-fn lex_identifier_for_type(context : &mut LexerContext) -> Result<String, LexerError> {
-    pass_space(context)?;
-    lex_identifier_inner(context)
-}
-
-// TODO : add const in the type (need to make Type a struct with a is_const bool and a type inner enum)
-fn lex_type_inner(context : &mut LexerContext, ident : &str, is_const : bool, is_unsigned : bool) -> Result<Type, LexerError> {
-    let sign = if is_unsigned {
-        Sign::Unsigned
-    } else {
-        Sign::Signed
-    };
-    let mut res_type = match ident {
-        "char" => Type::Integer(sign, IntegerType::Char),
-        "short" => Type::Integer(sign, IntegerType::Short),
-        "int" => Type::Integer(sign, IntegerType::Int),
-        "long" => Type::Integer(sign, IntegerType::Long),
-        "void" => Type::Void,
-        _ => return Err(LexerError::new(LexerErrData::WrongType(Box::from(ident)), context)), // TODO : also support having just unsigned for the type
-    };
-    pass_space(context)?;
-    while let Some('*') = context.chars.peek().copied(){
-        res_type = Type::Ptr(Box::new(res_type));
-        pass_char(context)?;
-    }
-    Ok(res_type)
-}
-
-fn _lex_type(context : &mut LexerContext, ident : &str, is_const : bool, is_unsigned : bool) -> Result<Type, LexerError> {
-    match ident {
-        "const" if !is_const => {
-            let next_ident = lex_identifier_for_type(context)?;
-            _lex_type(context, &next_ident, true, is_unsigned)
-        },
-        "unsigned" if !is_unsigned => {
-            let next_ident = lex_identifier_for_type(context)?;
-            _lex_type(context, &next_ident, is_const, true)
-        }
-        _ => {
-            lex_type_inner(context, ident, is_const, is_unsigned)
-        }
-    }
-}
-
-fn lex_type(context : &mut LexerContext, ident : &str) -> Result<Type, LexerError> {
-    _lex_type(context, ident, false, false)
-}
-
-fn lex_identifier(context : &mut LexerContext) -> Result<(), LexerError>{
-    let identifier = lex_identifier_inner(context)?;
     let tok = match identifier.as_str() {
-        "char" | "short" | "int" | "long" | "const" | "unsigned" | "void"  => Token::Type(lex_type(context, identifier.as_str())?), // TODO : add more types
+        "char" => Token::Char,
+        "short" => Token::Short,
+        "int" => Token::Int,
+        "long" => Token::Long,
+        "const" => Token::Const,
+        "unsigned" => Token::Unsigned,
+        "void" => Token::Void,
+        "float" => Token::Float,
+        "double" => Token::Double,
+        "signed" => Token::Signed,
         "return" => Token::Return,
         "if" => Token::If,
         "else" => Token::Else,
@@ -331,7 +296,7 @@ fn lex_char_inner(context : &mut LexerContext) -> Result<char, LexerError> {
 fn lex_char_lit(context : &mut LexerContext) -> Result<(), LexerError>{
     eat_char(context, '\'')?;
     let c = lex_char_inner(context)?;
-    context.tokens.push_back(Token::Char(c));
+    context.tokens.push_back(Token::CharLit(c));
     eat_char(context, '\'')?;
     Ok(())
 }

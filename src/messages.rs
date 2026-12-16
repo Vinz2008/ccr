@@ -20,15 +20,18 @@ fn line_infos_to_range(lines_pos : &[usize], line_nb : u32) -> Range<usize> {
     if line_nb == 0 {
         return 0..0; // is in the # 0 ... at the start
     }
-    let line_start = lines_pos[line_nb as usize - 2]+1;
-    let line_end = *lines_pos.get(line_nb as usize - 1).unwrap_or(&line_start);
+    dbg!(line_nb);
+    let start = (line_nb as usize).saturating_sub(2);
+    let line_start = lines_pos[start]+1;
+    let line_end = *lines_pos.get(start + 1).unwrap_or(&line_start);
     line_start..line_end
 }
 
 fn get_range(filename : &str, line_nb : u32) -> (Range<usize>, String) {
-    let content = fs::read_to_string(filename).expect("file no longer here");
+    let content = fs::read_to_string(filename).unwrap_or_else(|_| panic!("file no longer here {}", filename));
     let lines_pos = get_lines_pos(&content);
-
+    dbg!(filename);
+    dbg!(&lines_pos);
     let range = line_infos_to_range(&lines_pos, line_nb);
     (range, content)
 }
@@ -89,9 +92,6 @@ pub(crate) fn print_lexer_error(lexer_err : LexerError){
         },
         LexerErrData::TooLongNumber { nb } => {
             (format!("Too big number '{}'", nb), "This number is too lib for a literal (the biggest is the maximum of a signed 64 bit integer : 9223372036854775807)")
-        }
-        LexerErrData::WrongType(t) => {
-            (format!("wrong type name : '{}'", t), "This type doesn't exist, either you mistyped the name, or you need to define/include the type")
         }
     };
     print_error(&basic_infos, &message, label);
