@@ -1332,6 +1332,9 @@ fn codegen_toplevel(codegen_context : &mut CodegenContext, top_level_ast : &TopL
             codegen_func_proto(codegen_context, name, return_type, args, *is_variadic);
             Ok(())
         },
+        TopLevelAst::Typedef { name, typedef_type } => {
+            todo!() // TODO
+        }
     }
 }
 

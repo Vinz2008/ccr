@@ -26,7 +26,6 @@ fn line_infos_to_range(lines_pos : &[usize], line_nb : u32) -> Range<usize> {
 }
 
 fn get_range(filename : &str, line_nb : u32) -> (Range<usize>, String) {
-    dbg!((filename, line_nb));
     let content = fs::read_to_string(filename).expect("file no longer here");
     let lines_pos = get_lines_pos(&content);
 

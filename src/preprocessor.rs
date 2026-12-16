@@ -4,6 +4,7 @@ use std::{io::{BufWriter, Write}, process::{Command, Stdio}};
 
 pub(crate) fn preprocess(content : &str) -> String {
     let mut cmd = Command::new("cpp");
+    cmd.arg("-std=c99");
     cmd.stdin(Stdio::piped()).stdout(Stdio::piped());
     let mut cmd_child = cmd.spawn().unwrap();
 

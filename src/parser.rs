@@ -169,6 +169,10 @@ pub(crate) enum TopLevelAst {
         args : Box<[Arg]>,
         return_type : Type,
         is_variadic : bool,
+    },
+    Typedef {
+        name : Box<str>,
+        typedef_type : Type,
     }
 }
 
@@ -635,12 +639,32 @@ fn parse_top_level_decl(tokens : &mut VecDeque<Token>, t : Type) -> Result<TopLe
     })
 }
 
+// TODO : when doing type parsing, check the grammar (for ex long unsigned int or long long are valid c types)
+
+fn parse_typedef(tokens : &mut VecDeque<Token>) -> Result<TopLevelAst, ParserError> {
+    // TODO : after moving type parsing to the parser stage, make the parse_type function also parse type declaration like struct { ... } to be used like typedef struct ... { ... } name;
+    let typedef_type = eat_token!(tokens, Token::Type(t), t);
+    let typedef_name = eat_token!(tokens, Token::Identifier(s), s);
+    eat_token!(tokens, Token::SemiColon);
+    Ok(TopLevelAst::Typedef { 
+        name: typedef_name, 
+        typedef_type
+    })
+}
+
 fn parse_top_level(tokens : &mut VecDeque<Token>) -> Result<TopLevelAst, ParserError> {
     let t = pass_token(tokens)?;
     match t {
         Token::Type(t) => {
             parse_top_level_decl(tokens, t)
         },
+        Token::Typedef => {
+            parse_typedef(tokens)
+        }
+        Token::Extern => {
+            // TODO : after adding global vars, add flag to pass to specify extern
+            parse_top_level(tokens)
+        }
         _ => Err(ParserError::UnexpectedTok(t)),
     }
 }

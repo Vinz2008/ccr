@@ -75,6 +75,8 @@ pub(crate) enum Token {
     Do,
     For,
     Goto,
+    Extern,
+    Typedef,
     Type(Type),
     Identifier(Box<str>), // TODO : replace by identifier using a string interner (use FxHashMap, https://github.com/Vinz2008/rustaml/blob/main/src/string_intern.rs or https://matklad.github.io/2020/03/22/fast-simple-rust-interner.html)
     String(Box<str>),
@@ -266,6 +268,8 @@ fn lex_identifier(context : &mut LexerContext) -> Result<(), LexerError>{
         "do" => Token::Do,
         "for" => Token::For,
         "goto" => Token::Goto,
+        "extern" => Token::Extern,
+        "typedef" => Token::Typedef,
         _ => Token::Identifier(identifier.into_boxed_str()),
     };
     context.tokens.push_back(tok);
@@ -296,7 +300,6 @@ fn lex_cpp_metadata(context : &mut LexerContext) -> Result<(), LexerError>{
         pass_char(context)?;
     }
     eat_char(context, '\n')?;
-    dbg!((&filename, nb));
     context.filename = filename;
     context.line_nb = nb.try_into().unwrap();
     Ok(())
@@ -367,7 +370,6 @@ pub(crate) fn lex(s : &str) -> Result<VecDeque<Token>, LexerError> {
         if c.is_whitespace() {
             if c == '\n' {
                 lexer_context.line_nb += 1;
-                dbg!((&lexer_context.filename, lexer_context.line_nb));
             }
             pass_char(&mut lexer_context)?;
             continue;

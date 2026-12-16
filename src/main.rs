@@ -16,6 +16,8 @@ mod messages;
 // TODO : use a arena allocator (https://crates.io/crates/bumpalo or https://crates.io/crates/blink-alloc)
 // TODO : maybe test something like compact_str ?
 
+// TODO : finish working on typedef
+// TODO : add global variables
 // TODO : add variadics
 // TODO : add casts
 // TODO : add arrays
