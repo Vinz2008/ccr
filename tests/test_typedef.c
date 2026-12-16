@@ -1,4 +1,4 @@
-typedef t int;
+typedef int t;
 
 int main(){
     t test = 2;

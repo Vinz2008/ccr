@@ -1,6 +1,19 @@
-use std::collections::VecDeque;
+use std::collections::{VecDeque, hash_map::Entry};
+
+use rustc_hash::{FxHashMap, FxHashSet};
 
 use crate::{lexer::{Operator, Token}, types::{FunctionType, IntegerType, Sign, Type}};
+
+#[derive(Debug)]
+struct Typedef {
+    type_val : Type,
+    // TODO : add line infos ?
+}
+
+struct ParserContext {
+    tokens : VecDeque<Token>,
+    typedefs : FxHashMap<Box<str>, Typedef>,
+}
 
 #[derive(Debug)]
 pub(crate) enum ParserError {
@@ -261,70 +274,80 @@ fn parse_int_type(tokens : &mut VecDeque<Token>) -> Result<Type, ParserError>{
     Ok(parsed_type)
 }
 
-fn parse_type(tokens : &mut VecDeque<Token>) -> Result<Type, ParserError> {
+fn parse_type(context : &mut ParserContext) -> Result<Type, ParserError> {
     // TODO : make the const markers really work
-    if let Some(Token::Const) = tokens.front() {
-        pass_token(tokens)?;
+    if let Some(Token::Const) = context.tokens.front() {
+        pass_token(&mut context.tokens)?;
     }
     
-    let tok = tokens.front().ok_or(ParserError::UnexpectedEof)?.clone();
+    let tok = context.tokens.front().ok_or(ParserError::UnexpectedEof)?.clone();
     let mut parsed_type = match tok {
-        Token::Signed | Token::Unsigned | Token::Short | Token::Long | Token::Int | Token::Char => parse_int_type(tokens)?,
+        Token::Signed | Token::Unsigned | Token::Short | Token::Long | Token::Int | Token::Char => parse_int_type(&mut context.tokens)?,
         Token::Float | Token::Double => todo!(), // TODO
         Token::Void => {
-            pass_token(tokens)?;
+            pass_token(&mut context.tokens)?;
             // TODO : should error if signedness is specified (signed or unsigned)
             Type::Void
         }
+        Token::Identifier(s) => {
+            pass_token(&mut context.tokens)?;
+            match context.typedefs.get(&s){
+                Some(t) => t.type_val.clone(),
+                None => return Err(ParserError::UnexpectedTok(Token::Identifier(s))),
+            }
+        }
         _ => return Err(ParserError::UnexpectedTok(tok)),
     };
-    while let Some(tok) = tokens.front() && matches!(tok, Token::Operator(Operator::Mult)) {
-        pass_token(tokens)?;
+    while let Some(tok) = context.tokens.front() && matches!(tok, Token::Operator(Operator::Mult)) {
+        pass_token(&mut context.tokens)?;
         parsed_type = Type::Ptr(Box::new(parsed_type));
     }
     Ok(parsed_type)
 }
 
-fn is_type_start(tok : &Token) -> bool {
-    matches!(tok, 
-        Token::Char | Token::Const | Token::Double | Token::Float | Token::Int | Token::Long | Token::Short | Token::Signed | Token::Unsigned | Token::Void
-    )
+fn is_type_start(tok : &Token, context : &mut ParserContext) -> bool {
+    match tok {
+        Token::Char | Token::Const | Token::Double | Token::Float | Token::Int | Token::Long | Token::Short | Token::Signed | Token::Unsigned | Token::Void => true,
+        Token::Identifier(s) if context.typedefs.contains_key(s) => true,
+        _ => false,
+    }
 }
 
-fn parse_sizeof(tokens : &mut VecDeque<Token>) -> Result<ExprAst, ParserError> {
-    eat_token!(tokens, Token::LeftParen);
+fn parse_sizeof(context : &mut ParserContext) -> Result<ExprAst, ParserError> {
+    eat_token!(&mut context.tokens, Token::LeftParen);
     // TODO : generate a dedicated ast node instead ? (to improve error messages ? to then check the validity during codegen ? for ex sizeof(void) makes no sense)
-    let sizeof_arg = match tokens.front() {
-        Some(tok) if is_type_start(tok) => {
-            let t = parse_type(tokens)?;
+    let tok = context.tokens.front().cloned();
+    let sizeof_arg = match tok {
+        Some(tok) if is_type_start(&tok, context) => {
+            let t = parse_type(context)?;
             SizeofArg::Type(t)
         },
         _ => {
-            let e = parse_expr(tokens)?;
+            let e = parse_expr(context)?;
             SizeofArg::Expr(Box::new(e))
         }
     };
-    eat_token!(tokens, Token::RightParen);
+    eat_token!(&mut context.tokens, Token::RightParen);
     Ok(ExprAst::Sizeof(sizeof_arg))
 }
 
-fn parse_identifier(tokens : &mut VecDeque<Token>, ident : Box<str>) -> Result<ExprAst, ParserError> {
+fn parse_identifier(context : &mut ParserContext, ident : Box<str>) -> Result<ExprAst, ParserError> {
     let expr = match ident.as_ref() {
-        "sizeof" => parse_sizeof(tokens)?,
+        "sizeof" => parse_sizeof(context)?,
         _ => ExprAst::VarUse(ident),
     };
     Ok(expr)
 }
 
-fn parse_primary(tokens : &mut VecDeque<Token>) -> Result<ExprAst, ParserError> {
-    let t = pass_token(tokens)?;
+fn parse_primary(context : &mut ParserContext) -> Result<ExprAst, ParserError> {
+    let t = pass_token(&mut context.tokens)?;
     let e = match t {
         Token::Number(nb) => ExprAst::Number(nb),
-        Token::Identifier(ident) => parse_identifier(tokens, ident)?,
+        Token::Identifier(ident) => parse_identifier(context, ident)?,
         Token::CharLit(c) => ExprAst::Char(c),
         Token::LeftParen => {
-            let expr = parse_expr(tokens)?;
-            eat_token!(tokens, Token::RightParen);
+            let expr = parse_expr(context)?;
+            eat_token!(&mut context.tokens, Token::RightParen);
             expr
         }
         Token::String(str) => ExprAst::String(str),
@@ -333,22 +356,22 @@ fn parse_primary(tokens : &mut VecDeque<Token>) -> Result<ExprAst, ParserError> 
     Ok(e)
 }
 
-fn parse_postfix_inner(tokens : &mut VecDeque<Token>, expr : ExprAst) -> Result<ExprAst, ParserError>{
-    let e = match tokens.front(){
+fn parse_postfix_inner(context : &mut ParserContext, expr : ExprAst) -> Result<ExprAst, ParserError>{
+    let e = match context.tokens.front(){
         Some(Token::LeftParen) => {
-            eat_token!(tokens, Token::LeftParen);
+            eat_token!(&mut context.tokens, Token::LeftParen);
             let mut is_first = true;
             let mut args = Vec::new();
-            while let Some(t) = tokens.front() && !matches!(t, Token::RightParen) {
+            while let Some(t) = context.tokens.front() && !matches!(t, Token::RightParen) {
                 if is_first {
                     is_first = false;
                 } else {
-                    eat_token!(tokens, Token::Comma);
+                    eat_token!(&mut context.tokens, Token::Comma);
                 }
-                let arg = parse_expr(tokens)?;
+                let arg = parse_expr(context)?;
                 args.push(arg);
             }
-            eat_token!(tokens, Token::RightParen);
+            eat_token!(&mut context.tokens, Token::RightParen);
             ExprAst::FunctionCall { fun: Box::new(expr), args: args.into_boxed_slice() }
         }
         Some(&Token::Operator(op)) => {
@@ -356,7 +379,7 @@ fn parse_postfix_inner(tokens : &mut VecDeque<Token>, expr : ExprAst) -> Result<
                 Ok(op) => op,
                 Err(()) => return Ok(expr),
             };
-            pass_token(tokens)?;
+            pass_token(&mut context.tokens)?;
             ExprAst::PostfixOp { val: Box::new(expr), op: postfix_op }
         }
         _ => expr,
@@ -364,22 +387,22 @@ fn parse_postfix_inner(tokens : &mut VecDeque<Token>, expr : ExprAst) -> Result<
     Ok(e)
 }
 
-fn parse_postfix(tokens : &mut VecDeque<Token>) -> Result<ExprAst, ParserError> {
-    let expr = parse_primary(tokens)?;
-    parse_postfix_inner(tokens, expr)
+fn parse_postfix(context : &mut ParserContext) -> Result<ExprAst, ParserError> {
+    let expr = parse_primary(context)?;
+    parse_postfix_inner(context, expr)
 }
 
-fn parse_unary(tokens : &mut VecDeque<Token>) -> Result<ExprAst, ParserError> {
-    if let Some(Token::Operator(op)) = tokens.front().cloned() {
+fn parse_unary(context : &mut ParserContext) -> Result<ExprAst, ParserError> {
+    if let Some(Token::Operator(op)) = context.tokens.front().cloned() {
         match op {
             Operator::Minus => {},
             _ => return Err(ParserError::WrongUnaryOp(op)),
         }
-        pass_token(tokens)?;
-        let expr = parse_postfix(tokens)?;
+        pass_token(&mut context.tokens)?;
+        let expr = parse_postfix(context)?;
         Ok(ExprAst::InfixOp { op, val: Box::new(expr) })
     } else {
-        parse_postfix(tokens)
+        parse_postfix(context)
     }
 }
 
@@ -401,17 +424,17 @@ fn is_right_associative(binop : BinaryOp) -> bool {
     }
 }
 
-fn parse_binop(tokens : &mut VecDeque<Token>, mut lhs : ExprAst, min_prec : u8) -> Result<ExprAst, ParserError> {
-    let mut peek_tok = tokens.front().cloned();
+fn parse_binop(context : &mut ParserContext, mut lhs : ExprAst, min_prec : u8) -> Result<ExprAst, ParserError> {
+    let mut peek_tok = context.tokens.front().cloned();
     while let Some(Token::Operator(op)) = peek_tok {
         let binop = op.try_into()?;
         if get_prec(binop) < min_prec {
             break;
         }
-        pass_token(tokens)?;
+        pass_token(&mut context.tokens)?;
         let op_prec = get_prec(binop);
-        let mut rhs = parse_unary(tokens)?;
-        peek_tok = tokens.front().cloned();
+        let mut rhs = parse_unary(context)?;
+        peek_tok = context.tokens.front().cloned();
 
         while let Some(Token::Operator(op)) = peek_tok {
             let binop = op.try_into()?;
@@ -419,8 +442,8 @@ fn parse_binop(tokens : &mut VecDeque<Token>, mut lhs : ExprAst, min_prec : u8) 
                 break;
             }
             let increment = (get_prec(binop) > op_prec) as u8;
-            rhs = parse_binop(tokens, rhs, op_prec + increment)?;
-            peek_tok = tokens.front().cloned();
+            rhs = parse_binop(context, rhs, op_prec + increment)?;
+            peek_tok = context.tokens.front().cloned();
         }
         lhs = ExprAst::BinOp { 
             lhs: Box::new(lhs), 
@@ -431,9 +454,9 @@ fn parse_binop(tokens : &mut VecDeque<Token>, mut lhs : ExprAst, min_prec : u8) 
     Ok(lhs)
 }
 
-fn parse_expr(tokens : &mut VecDeque<Token>) -> Result<ExprAst, ParserError> {
-    let lhs = parse_unary(tokens)?;
-    parse_binop(tokens, lhs, 0)
+fn parse_expr(context : &mut ParserContext) -> Result<ExprAst, ParserError> {
+    let lhs = parse_unary(context)?;
+    parse_binop(context, lhs, 0)
 }
 
 #[derive(Default)]
@@ -445,8 +468,8 @@ struct VarDecl {
 }
 
 // parse the var name that can be a, (*a), a[2], etc
-fn _parse_var_name_decl(tokens : &mut VecDeque<Token>, var_decl : &mut VarDecl) -> Result<(), ParserError> {
-    match tokens.pop_front() {
+fn _parse_var_name_decl(context : &mut ParserContext, var_decl : &mut VarDecl) -> Result<(), ParserError> {
+    match context.tokens.pop_front() {
         Some(t) => {
             match t {
                 Token::Identifier(s) => {
@@ -454,33 +477,33 @@ fn _parse_var_name_decl(tokens : &mut VecDeque<Token>, var_decl : &mut VarDecl) 
                 },
                 Token::LeftParen => {
                     // TODO : put all of this in separate function
-                    eat_token!(tokens, Token::Operator(Operator::Mult));
-                    _parse_var_name_decl(tokens, var_decl)?;
-                    eat_token!(tokens, Token::RightParen);
-                    eat_token!(tokens, Token::LeftParen);
+                    eat_token!(&mut context.tokens, Token::Operator(Operator::Mult));
+                    _parse_var_name_decl(context, var_decl)?;
+                    eat_token!(&mut context.tokens, Token::RightParen);
+                    eat_token!(&mut context.tokens, Token::LeftParen);
                     // TODO : really parse type args and get them (also need to change the var_type)
                     let mut args = Vec::new();
                     let mut is_variadic = false;
                     let mut is_first = true;
-                    while let Some(t) = tokens.front() && !matches!(t, Token::RightParen) {
+                    while let Some(t) = context.tokens.front() && !matches!(t, Token::RightParen) {
                         if is_first {
                             is_first = false;
                         } else {
-                            eat_token!(tokens, Token::Comma);
+                            eat_token!(&mut context.tokens, Token::Comma);
                         }
-                        match tokens.front(){
+                        match context.tokens.front(){
                             Some(Token::ThreeDot) => {
                                 is_variadic = true;
-                                pass_token(tokens)?;
+                                pass_token(&mut context.tokens)?;
                                 break;
                             },
                             _ => {
-                                let arg_type = parse_type(tokens)?;
+                                let arg_type = parse_type(context)?;
                                 args.push(arg_type);
                             },
                         }
                     }
-                    eat_token!(tokens, Token::RightParen);
+                    eat_token!(&mut context.tokens, Token::RightParen);
                     var_decl.function_args_and_variadic = Some((args, is_variadic));
                 }
                 _ => return Err(ParserError::UnexpectedTok(t)),
@@ -491,14 +514,14 @@ fn _parse_var_name_decl(tokens : &mut VecDeque<Token>, var_decl : &mut VarDecl) 
     Ok(())
 }
 
-fn parse_var_name_decl(tokens : &mut VecDeque<Token>) -> Result<VarDecl, ParserError>{
+fn parse_var_name_decl(context : &mut ParserContext) -> Result<VarDecl, ParserError>{
     let mut var_decl = VarDecl::default();
-    _parse_var_name_decl(tokens, &mut var_decl)?;
+    _parse_var_name_decl(context, &mut var_decl)?;
     Ok(var_decl)
 }
 
-fn parse_var_decl(tokens : &mut VecDeque<Token>, mut var_type : Type) -> Result<StatementAst, ParserError> {
-    let var_decl = parse_var_name_decl(tokens)?;
+fn parse_var_decl(context : &mut ParserContext, mut var_type : Type) -> Result<StatementAst, ParserError> {
+    let var_decl = parse_var_name_decl(context)?;
     let ident_str = var_decl.name;
     if let Some((args_type, is_variadic)) = var_decl.function_args_and_variadic {
         let fun_type = FunctionType { 
@@ -509,9 +532,9 @@ fn parse_var_decl(tokens : &mut VecDeque<Token>, mut var_type : Type) -> Result<
         var_type = Type::Ptr(Box::new(Type::Function(Box::new(fun_type))));
     }
 
-    eat_token!(tokens, Token::Operator(Operator::Equal));
+    eat_token!(&mut context.tokens, Token::Operator(Operator::Equal));
 
-    let val = parse_expr(tokens)?;
+    let val = parse_expr(context)?;
 
     Ok(StatementAst::Var { 
         name: ident_str, 
@@ -520,30 +543,30 @@ fn parse_var_decl(tokens : &mut VecDeque<Token>, mut var_type : Type) -> Result<
     })
 }
 
-fn parse_scope(tokens : &mut VecDeque<Token>) -> Result<StatementAst, ParserError> {
-    eat_token!(tokens, Token::LeftBrace);
+fn parse_scope(context : &mut ParserContext) -> Result<StatementAst, ParserError> {
+    eat_token!(&mut context.tokens, Token::LeftBrace);
     let mut body = Vec::new();
-    while let Some(t) = tokens.front() && !matches!(t, Token::RightBrace) {
-        body.push(parse_statement(tokens)?);
+    while let Some(t) = context.tokens.front() && !matches!(t, Token::RightBrace) {
+        body.push(parse_statement(context)?);
     }
-    eat_token!(tokens, Token::RightBrace);
+    eat_token!(&mut context.tokens, Token::RightBrace);
     Ok(StatementAst::Scope { 
         body: body.into_boxed_slice(),
     })
 }
 
-fn parse_if(tokens : &mut VecDeque<Token>) -> Result<StatementAst, ParserError> {
-    eat_token!(tokens, Token::If);
-    eat_token!(tokens, Token::LeftParen);
-    let condition = parse_expr(tokens)?;
-    eat_token!(tokens, Token::RightParen);
+fn parse_if(context : &mut ParserContext) -> Result<StatementAst, ParserError> {
+    eat_token!(&mut context.tokens, Token::If);
+    eat_token!(&mut context.tokens, Token::LeftParen);
+    let condition = parse_expr(context)?;
+    eat_token!(&mut context.tokens, Token::RightParen);
 
-    let if_body = parse_statement(tokens)?;
+    let if_body = parse_statement(context)?;
     
     let mut else_body = None;
-    if let Some(Token::Else) = tokens.front() {
-        eat_token!(tokens, Token::Else);
-        let body = parse_statement(tokens)?;
+    if let Some(Token::Else) = context.tokens.front() {
+        eat_token!(&mut context.tokens, Token::Else);
+        let body = parse_statement(context)?;
         else_body = Some(Box::new(body));
     }
     
@@ -554,13 +577,13 @@ fn parse_if(tokens : &mut VecDeque<Token>) -> Result<StatementAst, ParserError> 
     })
 }
 
-fn parse_while(tokens : &mut VecDeque<Token>) -> Result<StatementAst, ParserError> {
-    eat_token!(tokens, Token::While);
-    eat_token!(tokens, Token::LeftParen);
-    let condition = parse_expr(tokens)?;
-    eat_token!(tokens, Token::RightParen);
+fn parse_while(context : &mut ParserContext) -> Result<StatementAst, ParserError> {
+    eat_token!(&mut context.tokens, Token::While);
+    eat_token!(&mut context.tokens, Token::LeftParen);
+    let condition = parse_expr(context)?;
+    eat_token!(&mut context.tokens, Token::RightParen);
 
-    let while_body = parse_statement(tokens)?;
+    let while_body = parse_statement(context)?;
 
     Ok(StatementAst::While { 
         condition, 
@@ -568,14 +591,14 @@ fn parse_while(tokens : &mut VecDeque<Token>) -> Result<StatementAst, ParserErro
     })
 }
 
-fn parse_do_while(tokens : &mut VecDeque<Token>) -> Result<StatementAst, ParserError> {
-    eat_token!(tokens, Token::Do);
-    let do_while_body = parse_statement(tokens)?;
+fn parse_do_while(context : &mut ParserContext) -> Result<StatementAst, ParserError> {
+    eat_token!(&mut context.tokens, Token::Do);
+    let do_while_body = parse_statement(context)?;
     
-    eat_token!(tokens, Token::While);
-    eat_token!(tokens, Token::LeftParen);
-    let condition = parse_expr(tokens)?;
-    eat_token!(tokens, Token::RightParen);
+    eat_token!(&mut context.tokens, Token::While);
+    eat_token!(&mut context.tokens, Token::LeftParen);
+    let condition = parse_expr(context)?;
+    eat_token!(&mut context.tokens, Token::RightParen);
 
     Ok(StatementAst::DoWhile { 
         condition, 
@@ -583,16 +606,16 @@ fn parse_do_while(tokens : &mut VecDeque<Token>) -> Result<StatementAst, ParserE
     })
 }
 
-fn parse_for(tokens : &mut VecDeque<Token>) -> Result<StatementAst, ParserError> {
-    eat_token!(tokens, Token::For);
-    eat_token!(tokens, Token::LeftParen);
+fn parse_for(context : &mut ParserContext) -> Result<StatementAst, ParserError> {
+    eat_token!(&mut context.tokens, Token::For);
+    eat_token!(&mut context.tokens, Token::LeftParen);
 
-    let init = parse_statement(tokens)?;
-    let condition = parse_expr(tokens)?;
-    eat_token!(tokens, Token::SemiColon);
-    let change = parse_expr(tokens)?;
-    eat_token!(tokens, Token::RightParen);
-    let for_body = parse_statement(tokens)?;
+    let init = parse_statement(context)?;
+    let condition = parse_expr(context)?;
+    eat_token!(&mut context.tokens, Token::SemiColon);
+    let change = parse_expr(context)?;
+    eat_token!(&mut context.tokens, Token::RightParen);
+    let for_body = parse_statement(context)?;
     
     Ok(StatementAst::For { 
         init: Box::new(init), 
@@ -611,94 +634,94 @@ fn parse_goto(tokens : &mut VecDeque<Token>) -> Result<StatementAst, ParserError
     })
 }
 
-fn parse_statement(tokens : &mut VecDeque<Token>) -> Result<StatementAst, ParserError> {
-    let t = tokens.front().ok_or(ParserError::UnexpectedEof)?.clone();
+fn parse_statement(context : &mut ParserContext) -> Result<StatementAst, ParserError> {
+    let t = context.tokens.front().ok_or(ParserError::UnexpectedEof)?.clone();
     let mut need_semicolon = true;
     let statement = match t {
         Token::Return => {
-            pass_token(tokens)?;
-            StatementAst::Return(parse_expr(tokens)?)
+            pass_token(&mut context.tokens)?;
+            StatementAst::Return(parse_expr(context)?)
         },
-        tok if is_type_start(&tok) => {
-            let t = parse_type(tokens)?;
+        tok if is_type_start(&tok, context) => {
+            let t = parse_type(context)?;
             let t = t.clone();
-            parse_var_decl(tokens, t)?
+            parse_var_decl(context, t)?
         },
         Token::If => {
             need_semicolon = false;
-            parse_if(tokens)?
+            parse_if(context)?
         },
         Token::While => {
             need_semicolon = false;
-            parse_while(tokens)?
+            parse_while(context)?
         }
         Token::For => {
             need_semicolon = false;
-            parse_for(tokens)?
+            parse_for(context)?
         }
         Token::Do => {
-            parse_do_while(tokens)?
+            parse_do_while(context)?
         }
         Token::LeftBrace => {
             need_semicolon = false;
-            parse_scope(tokens)?
+            parse_scope(context)?
         }
         Token::Identifier(s) => {
-            pass_token(tokens)?;
-            let e = match tokens.front(){
+            pass_token(&mut context.tokens)?;
+            let e = match context.tokens.front(){
                 Some(Token::Colon) => {
-                    pass_token(tokens)?;
+                    pass_token(&mut context.tokens)?;
                     return Ok(StatementAst::Label { name: s })
                 },
                 Some(_) => {
-                    let id = parse_identifier(tokens, s)?;
-                    parse_postfix_inner(tokens, id)?
+                    let id = parse_identifier(context, s)?;
+                    parse_postfix_inner(context, id)?
                 } 
-                None => parse_identifier(tokens, s)?,
+                None => parse_identifier(context, s)?,
             };
             StatementAst::Expr(e)
         }
         Token::Goto => {
-            parse_goto(tokens)?
+            parse_goto(&mut context.tokens)?
         }
-        _ => StatementAst::Expr(parse_expr(tokens)?),
+        _ => StatementAst::Expr(parse_expr(context)?),
     };
     if need_semicolon {
-        eat_token!(tokens, Token::SemiColon);
+        eat_token!(&mut context.tokens, Token::SemiColon);
     }
     Ok(statement)
 }
 
 // TODO : add global var support
-fn parse_top_level_decl(tokens : &mut VecDeque<Token>, t : Type) -> Result<TopLevelAst, ParserError> {
-    let ident_str = eat_token!(tokens, Token::Identifier(s), s);
-    eat_token!(tokens, Token::LeftParen);
+fn parse_top_level_decl(context : &mut ParserContext, t : Type) -> Result<TopLevelAst, ParserError> {
+    let ident_str = eat_token!(&mut context.tokens, Token::Identifier(s), s);
+    eat_token!(&mut context.tokens, Token::LeftParen);
     let mut args = Vec::new();
     let mut is_variadic = false;
     let mut is_first = true;
-    while let Some(t) = tokens.front() && !matches!(t, Token::RightParen) {
+    while let Some(t) = context.tokens.front() && !matches!(t, Token::RightParen) {
         if is_first {
             is_first = false;
         } else {
-            eat_token!(tokens, Token::Comma);
+            eat_token!(&mut context.tokens, Token::Comma);
         }
-        match tokens.front(){
+        match context.tokens.front(){
             Some(Token::ThreeDot) => {
                 is_variadic = true;
-                pass_token(tokens)?;
+                pass_token(&mut context.tokens)?;
                 break;
             },
             _ => {
-                let arg_type = parse_type(tokens)?;
-                let arg_name = eat_token!(tokens, Token::Identifier(s), s);
+                let arg_type = parse_type(context)?;
+                let arg_name = eat_token!(&mut context.tokens, Token::Identifier(s), s);
                 args.push(Arg { name: arg_name, arg_type });
             },
         }
     }
-    eat_token!(tokens, Token::RightParen);
-    match tokens.front(){
+    eat_token!(&mut context.tokens, Token::RightParen);
+    match context.tokens.front(){
         Some(Token::SemiColon) => {
-            eat_token!(tokens, Token::SemiColon);
+            eat_token!(&mut context.tokens, Token::SemiColon);
             return Ok(TopLevelAst::FuncProto { 
                 name: ident_str,
                 return_type: t, 
@@ -707,16 +730,16 @@ fn parse_top_level_decl(tokens : &mut VecDeque<Token>, t : Type) -> Result<TopLe
             });
         }
         Some(_) => {
-            eat_token!(tokens, Token::LeftBrace);
+            eat_token!(&mut context.tokens, Token::LeftBrace);
         }
         None => return Err(ParserError::UnexpectedEof),
     }
 
     let mut statements = Vec::new();
-    while let Some(t) = tokens.front() && !matches!(t, Token::RightBrace) {
-        statements.push(parse_statement(tokens)?);
+    while let Some(t) = context.tokens.front() && !matches!(t, Token::RightBrace) {
+        statements.push(parse_statement(context)?);
     }
-    eat_token!(tokens, Token::RightBrace);
+    eat_token!(&mut context.tokens, Token::RightBrace);
     Ok(TopLevelAst::Function { 
         name: ident_str, 
         body: statements.into_boxed_slice(),
@@ -726,41 +749,46 @@ fn parse_top_level_decl(tokens : &mut VecDeque<Token>, t : Type) -> Result<TopLe
     })
 }
 
-fn parse_typedef(tokens : &mut VecDeque<Token>) -> Result<TopLevelAst, ParserError> {
+fn parse_typedef(context : &mut ParserContext) -> Result<TopLevelAst, ParserError> {
     // TODO : after moving type parsing to the parser stage, make the parse_type function also parse type declaration like struct { ... } to be used like typedef struct ... { ... } name;
-    eat_token!(tokens, Token::Typedef);
-    let typedef_type = parse_type(tokens)?;
-    let typedef_name = eat_token!(tokens, Token::Identifier(s), s);
-    eat_token!(tokens, Token::SemiColon);
+    eat_token!(&mut context.tokens, Token::Typedef);
+    let typedef_type = parse_type(context)?;
+    let typedef_name = eat_token!(&mut context.tokens, Token::Identifier(s), s);
+    context.typedefs.insert(typedef_name.clone(), Typedef { type_val: typedef_type.clone() });
+    eat_token!(&mut context.tokens, Token::SemiColon);
     Ok(TopLevelAst::Typedef { 
         name: typedef_name, 
         typedef_type
     })
 }
 
-fn parse_top_level(tokens : &mut VecDeque<Token>) -> Result<TopLevelAst, ParserError> {
-    let t = tokens.front().ok_or(ParserError::UnexpectedEof)?.clone();
+fn parse_top_level(context : &mut ParserContext) -> Result<TopLevelAst, ParserError> {
+    let t = context.tokens.front().ok_or(ParserError::UnexpectedEof)?.clone();
     match t {
-        tok if is_type_start(&tok) => {
-            let t = parse_type(tokens)?;
-            parse_top_level_decl(tokens, t)
+        tok if is_type_start(&tok, context) => {
+            let t = parse_type(context)?;
+            parse_top_level_decl(context, t)
         },
         Token::Typedef => {
-            parse_typedef(tokens)
+            parse_typedef(context)
         }
         Token::Extern => {
             // TODO : after adding global vars, add flag to pass to specify extern
-            pass_token(tokens)?;
-            parse_top_level(tokens)
+            pass_token(&mut context.tokens)?;
+            parse_top_level(context)
         }
         _ => Err(ParserError::UnexpectedTok(t)),
     }
 }
 
-pub(crate) fn parse(mut tokens : VecDeque<Token>) -> Result<Vec<TopLevelAst>, ParserError> {
+pub(crate) fn parse(tokens : VecDeque<Token>) -> Result<Vec<TopLevelAst>, ParserError> {
     let mut top_level = Vec::new();
-    while !tokens.is_empty(){
-        top_level.push(parse_top_level(&mut tokens)?);
+    let mut context = ParserContext {
+        tokens: tokens,
+        typedefs: FxHashMap::default(),
+    };
+    while !context.tokens.is_empty(){
+        top_level.push(parse_top_level(&mut context)?);
     }
     Ok(top_level)
 }

@@ -20,7 +20,6 @@ fn line_infos_to_range(lines_pos : &[usize], line_nb : u32) -> Range<usize> {
     if line_nb == 0 {
         return 0..0; // is in the # 0 ... at the start
     }
-    dbg!(line_nb);
     let start = (line_nb as usize).saturating_sub(2);
     let line_start = lines_pos[start]+1;
     let line_end = *lines_pos.get(start + 1).unwrap_or(&line_start);
@@ -30,8 +29,6 @@ fn line_infos_to_range(lines_pos : &[usize], line_nb : u32) -> Range<usize> {
 fn get_range(filename : &str, line_nb : u32) -> (Range<usize>, String) {
     let content = fs::read_to_string(filename).unwrap_or_else(|_| panic!("file no longer here {}", filename));
     let lines_pos = get_lines_pos(&content);
-    dbg!(filename);
-    dbg!(&lines_pos);
     let range = line_infos_to_range(&lines_pos, line_nb);
     (range, content)
 }

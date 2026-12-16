@@ -1,5 +1,5 @@
 // TODO
-// #include <stddef.h>
+#include <stddef.h>
 // #include <stdio.h>
 
 int f(int arg){
@@ -9,5 +9,6 @@ int f(int arg){
 int main(){
     int a = 3;
     int b = f(a);
+    size_t c = 4;
     return b;
 }
