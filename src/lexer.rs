@@ -2,8 +2,6 @@ use std::{collections::VecDeque, iter::Peekable, str::Chars};
 
 use arrayvec::ArrayString;
 
-use crate::types::{IntegerType, Sign, Type};
-
 #[derive(Debug)]
 pub(crate) enum LexerErrData {
     UnexpectedEof,

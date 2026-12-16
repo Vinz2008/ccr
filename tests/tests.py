@@ -4,7 +4,7 @@ import sys
 
 tests_dir = "./tests"
 
-is_release_mode = True
+is_release_mode = False
 
 total_tests = 0
 passed_tests = 0

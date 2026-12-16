@@ -1,6 +1,6 @@
-use std::collections::{VecDeque, hash_map::Entry};
+use std::collections::VecDeque;
 
-use rustc_hash::{FxHashMap, FxHashSet};
+use rustc_hash::FxHashMap;
 
 use crate::{lexer::{Operator, Token}, types::{FunctionType, IntegerType, Sign, Type}};
 
@@ -784,7 +784,7 @@ fn parse_top_level(context : &mut ParserContext) -> Result<TopLevelAst, ParserEr
 pub(crate) fn parse(tokens : VecDeque<Token>) -> Result<Vec<TopLevelAst>, ParserError> {
     let mut top_level = Vec::new();
     let mut context = ParserContext {
-        tokens: tokens,
+        tokens,
         typedefs: FxHashMap::default(),
     };
     while !context.tokens.is_empty(){
