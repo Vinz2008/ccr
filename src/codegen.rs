@@ -551,8 +551,7 @@ fn codegen_number(nb : i128) -> Value {
 fn char_to_u8(c : char) -> u8 {
     let mut buf = [0; char::MAX_LEN_UTF8];
     c.encode_utf8(&mut buf);
-    let c = buf[0];
-    return c;
+    buf[0]
 }
 
 fn codegen_char(c : char) -> Value {
