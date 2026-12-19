@@ -4,7 +4,7 @@ use std::{collections::hash_map::Entry, fmt::Write as _, fs::File, io::Write as 
 use arrayvec::{ArrayString, ArrayVec};
 use rustc_hash::{FxHashMap, FxHashSet};
 
-use crate::{lexer::Operator, parser::{Arg, BinaryOp, ExprAst, PostfixOp, SizeofArg, StatementAst, TopLevelAst}, types::{FunctionType, IntegerType, Sign, Type}};
+use crate::{codegen::Reg::Rax, lexer::Operator, parser::{Arg, BinaryOp, ExprAst, PostfixOp, SizeofArg, StatementAst, TopLevelAst}, types::{FunctionType, IntegerType, Sign, Type}};
 
 // TODO : split this file in multiple files (maybe have a codegen/ folder)
 
@@ -1287,7 +1287,11 @@ fn codegen_function(codegen_context : &mut CodegenContext, name : &str, body: &[
     let full_stack_size = callee_saved_regs_nb * 8 + vars_stack_size as usize;
     let aligned_stack_alloc  = full_stack_size.next_multiple_of(16) - callee_saved_regs_size;
     let aligned_stack_alloc = aligned_stack_alloc.try_into().unwrap();
-    emit_binary_instr(codegen_context, "sub", &WriteVal::Reg(Reg::Rsp), &Value::Constant(aligned_stack_alloc), AsmType::Qword);
+
+    if aligned_stack_alloc != 0 {
+        emit_binary_instr(codegen_context, "sub", &WriteVal::Reg(Reg::Rsp), &Value::Constant(aligned_stack_alloc), AsmType::Qword);
+    }
+
     for &reg in CALLEE_SAVED_REGS {
         if codegen_context.this_fun_used_regs[reg as usize]{
             emit_single_op_instr(codegen_context, "push", &Value::Reg(reg), AsmType::Qword);
@@ -1302,8 +1306,15 @@ fn codegen_function(codegen_context : &mut CodegenContext, name : &str, body: &[
             emit_single_op_instr(codegen_context, "pop", &Value::Reg(reg), AsmType::Qword);
         }
     }
-    emit_binary_instr(codegen_context, "add", &WriteVal::Reg(Reg::Rsp), &Value::Constant(aligned_stack_alloc), AsmType::Qword);
+
+    if aligned_stack_alloc != 0 {
+        emit_binary_instr(codegen_context, "add", &WriteVal::Reg(Reg::Rsp), &Value::Constant(aligned_stack_alloc), AsmType::Qword);
+    }
+
     codegen_context.asm_buf.push_str(FUN_EPILOGUE);
+    if name == "main" {
+        emit_binary_instr(codegen_context, "xor", &WriteVal::Reg(Reg::Rax), &Value::Reg(Rax), AsmType::Qword);
+    }
     codegen_context.asm_buf.push_str("\tret\n");
 
     let args_type = args.iter().map(|arg| arg.arg_type.clone()).collect::<Box<[_]>>();

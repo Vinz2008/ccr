@@ -17,14 +17,14 @@ mod messages;
 // TODO : maybe test something like compact_str ?
 
 // TODO : add global variables
-// TODO : add variadics
-// TODO : add casts
-// TODO : add arrays
-// TODO : add bitwise operators
 // TODO : add logical operators
 // TODO : add continue and break
 // TODO : add switch
+// TODO : add casts
 // TODO : add structs
+// TODO : add variadics
+// TODO : add arrays
+// TODO : add bitwise operators
 // TODO : add comma operators (will it create problems when parsing function args ?)
 
 fn main() -> ExitCode {
