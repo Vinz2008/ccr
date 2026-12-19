@@ -13,31 +13,38 @@ ccr_additional_flags = {
     "test_optimizer.c": "-O1",
 }
 
-def has_crashed(return_code):
+def has_crashed(return_code : int) -> bool:
     return return_code < 0
 
-def run_test(test_file):
+# TODO : align all the checks and crosses (better printing)
+
+def run_test(test_file : str, should_fail : bool):
     global total_tests, passed_tests, is_release_mode
     if is_release_mode:
         ccr_path = "target/release/ccr"
     else:
         ccr_path = "target/debug/ccr"
     total_tests += 1
-    print(f"running {test_file} :", end='', flush=True)
+    print(f"running {test_file} : ", end='', flush=True)
     flags = ""
     if ccr_additional_flags.get(test_file) != None:
         flags = ccr_additional_flags[test_file]
     output_file = f"{tests_dir}/a.out"
     cmd = f"{ccr_path} {tests_dir}/{test_file} -o {output_file} {flags}"
     # TODO : also pipe stderr separately and only print it if error
-    pipe = subprocess.Popen(cmd, shell=True, stdout=subprocess.PIPE)
+
+    stderr = None
+    if should_fail:
+        stderr = subprocess.STDOUT
+    pipe = subprocess.Popen(cmd, shell=True, stdout=subprocess.PIPE, stderr=stderr)
     out_stdout, _ = pipe.communicate()
     return_code = pipe.returncode
 
     pipe = subprocess.Popen(output_file, shell=True, stdout=subprocess.PIPE)
     out_stdout, _ = pipe.communicate()
     a_out_return_code = pipe.returncode
-    if return_code == 0 and not has_crashed(a_out_return_code):
+    compiler_succeeded = return_code == 0 and not has_crashed(a_out_return_code)
+    if (should_fail and not compiler_succeeded) or (not should_fail and compiler_succeeded):
         passed_tests += 1
         print("✅")
     else:
@@ -46,7 +53,6 @@ def run_test(test_file):
 
 # TODO : rebuild the compiler
 
-# TODO : add release mode support
 # TODO : add progress bar/spinner
 def rebuild_compiler():
     global is_release_mode
@@ -65,8 +71,16 @@ for i in range(1, len(sys.argv)):
         is_release_mode = True
 
 rebuild_compiler()
-test_files = list(filter(lambda f : f.endswith(".c"), os.listdir(path = './tests')))
+test_files = list(filter(lambda f : f.startswith("test_") and f.endswith(".c"), os.listdir(path = './tests')))
+test_files_fail = list(filter(lambda f : f.startswith("err_") and f.endswith(".c"), os.listdir(path = './tests')))
+
+test_files.sort()
+test_files_fail.sort()
+
 for test_file in test_files:
-    run_test(test_file)
+    run_test(test_file, False)
+
+for test_file in test_files_fail:
+    run_test(test_file, True)
 
 print(f"{passed_tests}/{total_tests} passed")
