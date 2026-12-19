@@ -293,8 +293,13 @@ fn lex_char_inner(context : &mut LexerContext) -> Result<char, LexerError> {
 
 fn lex_char_lit(context : &mut LexerContext) -> Result<(), LexerError>{
     eat_char(context, '\'')?;
-    let c = lex_char_inner(context)?;
-    context.tokens.push_back(Token::CharLit(c));
+    let lit_char = lex_char_inner(context)?;
+    let mut c = context.chars.peek().copied();
+    while let Some(c_) = c && c_ != '\'' {
+        pass_char(context)?;
+        c = context.chars.peek().copied();
+    }
+    context.tokens.push_back(Token::CharLit(lit_char));
     eat_char(context, '\'')?;
     Ok(())
 }

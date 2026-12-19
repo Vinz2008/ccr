@@ -186,6 +186,11 @@ pub(crate) enum TopLevelAst {
     Typedef {
         name : Box<str>,
         typedef_type : Type,
+    },
+    GlobalVar {
+        name : Box<str>,
+        var_type : Type,
+        init : Option<ExprAst>, // for now use ExprAST, should I change it to a dedicated type ? (would complicate parsing code, either would make it generic or would need two versions)
     }
 }
 
@@ -692,9 +697,7 @@ fn parse_statement(context : &mut ParserContext) -> Result<StatementAst, ParserE
     Ok(statement)
 }
 
-// TODO : add global var support
-fn parse_top_level_decl(context : &mut ParserContext, t : Type) -> Result<TopLevelAst, ParserError> {
-    let ident_str = eat_token!(&mut context.tokens, Token::Identifier(s), s);
+fn parse_fun_decl_inner(context : &mut ParserContext, ident_str : Box<str>, t : Type) -> Result<TopLevelAst, ParserError>{
     eat_token!(&mut context.tokens, Token::LeftParen);
     let mut args = Vec::new();
     let mut is_variadic = false;
@@ -747,6 +750,40 @@ fn parse_top_level_decl(context : &mut ParserContext, t : Type) -> Result<TopLev
         args: args.into_boxed_slice(),
         is_variadic,
     })
+}
+
+fn parse_global_var_inner(context : &mut ParserContext, ident_str : Box<str>, t : Type) -> Result<TopLevelAst, ParserError> {
+    let tok = context.tokens.front().ok_or(ParserError::UnexpectedEof)?.clone();
+    let var_init = match tok {
+        Token::SemiColon => {
+            pass_token(&mut context.tokens)?;
+            None
+        },
+        Token::Operator(Operator::Equal) => {
+            pass_token(&mut context.tokens)?;
+            let init = parse_expr(context)?;
+            eat_token!(&mut context.tokens, Token::SemiColon);
+            Some(init)
+        }
+        _ => return Err(ParserError::UnexpectedTok(tok)), 
+    };
+
+    Ok(TopLevelAst::GlobalVar { 
+        name: ident_str, 
+        var_type : t,
+        init: var_init,
+    })
+}
+
+// TODO : add global var support
+fn parse_top_level_decl(context : &mut ParserContext, t : Type) -> Result<TopLevelAst, ParserError> {
+    let ident_str = eat_token!(&mut context.tokens, Token::Identifier(s), s);
+    let tok = context.tokens.front().ok_or(ParserError::UnexpectedEof)?.clone();
+    match tok {
+        Token::LeftParen => parse_fun_decl_inner(context, ident_str, t),
+        _ => parse_global_var_inner(context, ident_str, t),
+    }
+    
 }
 
 fn parse_typedef(context : &mut ParserContext) -> Result<TopLevelAst, ParserError> {

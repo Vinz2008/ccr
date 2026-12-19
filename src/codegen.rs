@@ -4,7 +4,7 @@ use std::{collections::hash_map::Entry, fmt::Write as _, fs::File, io::Write as 
 use arrayvec::{ArrayString, ArrayVec};
 use rustc_hash::{FxHashMap, FxHashSet};
 
-use crate::{codegen::Reg::Rax, lexer::Operator, parser::{Arg, BinaryOp, ExprAst, PostfixOp, SizeofArg, StatementAst, TopLevelAst}, types::{FunctionType, IntegerType, Sign, Type}};
+use crate::{codegen::Reg::Rax, lexer::Operator, optimizer::optimize_expr, parser::{Arg, BinaryOp, ExprAst, PostfixOp, SizeofArg, StatementAst, TopLevelAst}, types::{FunctionType, IntegerType, Sign, Type}};
 
 // TODO : split this file in multiple files (maybe have a codegen/ folder)
 
@@ -152,7 +152,6 @@ impl Reg {
 
 const ASM_TEMPLATE : &str = "
     .intel_syntax noprefix
-    .text
 ";
 
 pub(crate) struct Var {
@@ -222,7 +221,7 @@ struct CodegenContext {
     next_idx : u32,
     scopes : Vec<Scope>,
     str_idx : u32,
-    strs_to_emit : Vec<Box<str>>,
+    strs_to_emit : Vec<Box<str>>, // TODO : deduplicate the strings ? (but need to keep the order for the indexes, so either use a ordered hash map, or use a hash map with also the vec)
     goto_labels : FxHashMap<Box<str>, u32>,
 }
 
@@ -549,8 +548,15 @@ fn codegen_number(nb : i128) -> Value {
     Value::Constant(nb)
 }
 
+fn char_to_u8(c : char) -> u8 {
+    let mut buf = [0; char::MAX_LEN_UTF8];
+    c.encode_utf8(&mut buf);
+    let c = buf[0];
+    return c;
+}
+
 fn codegen_char(c : char) -> Value {
-    let c : u8 = c.try_into().expect("too big char literal (unicode)");
+    let c = char_to_u8(c);
     Value::Constant(c as i64)
 }
 
@@ -925,7 +931,8 @@ fn codegen_function_call(codegen_context : &mut CodegenContext, fun : &ExprAst, 
     Ok(Value::Reg(Reg::Rax))
 }
 
-fn codegen_string(codegen_context : &mut CodegenContext, str : &str) -> Value {
+// returns label str
+fn generate_string_const(codegen_context : &mut CodegenContext, str : &str) -> String {
     let mut unescaped_str = String::with_capacity(str.len());
     for c in str.chars(){
         match c {
@@ -937,8 +944,13 @@ fn codegen_string(codegen_context : &mut CodegenContext, str : &str) -> Value {
         }
     }
     codegen_context.strs_to_emit.push(Box::from(unescaped_str.as_str()));
-    let new_reg = codegen_context.next_reg().unwrap();
     let label_str = format!(".Lstr{}", codegen_context.next_str_idx());
+    label_str
+}
+
+fn codegen_string(codegen_context : &mut CodegenContext, str : &str) -> Value {
+    let label_str = generate_string_const(codegen_context, str);
+    let new_reg = codegen_context.next_reg().unwrap();
     let str_mem = MemAddr::Offset { reg: Reg::Rip, off: Offset::Label(label_str.into_boxed_str()) };
     emit_binary_instr(codegen_context, "lea", &WriteVal::Reg(new_reg), &Value::Mem(str_mem), AsmType::Qword);
     Value::Reg(new_reg)
@@ -1240,7 +1252,7 @@ fn codegen_function(codegen_context : &mut CodegenContext, name : &str, body: &[
         panic!("too much args"); // TODO : remove maximum (pass on the stack ? see amd64 c abi)
     }
 
-    
+    writeln!(codegen_context.asm_buf, "\t.text").unwrap(); // TODO : only do this if not already in .text (to not put them too much), also do it for other modes like data, with an enum for the current mode in the context
     writeln!(codegen_context.asm_buf, "\t.global	{}", name).unwrap();
     writeln!(codegen_context.asm_buf, "{}:", name).unwrap();
     codegen_context.asm_buf.push_str(FUN_PRELUDE);
@@ -1336,6 +1348,55 @@ fn codegen_func_proto(codegen_context : &mut CodegenContext, name : &str, return
     })), stack_offset: None });
 }
 
+fn codegen_global_var_init(codegen_context : &mut CodegenContext, cloned_init : ExprAst, var_type : &Type){
+    match cloned_init {
+        ExprAst::Number(nb) => {
+            let integer_type = match var_type {
+                Type::Integer(_, integer_type) => *integer_type,
+                _ => panic!("invalid type {:?} for init : {:?}", var_type, cloned_init), // TODO : better error handling
+            };
+            write!(codegen_context.asm_buf, "\t").unwrap();
+            match integer_type {
+                IntegerType::Char => write!(codegen_context.asm_buf, ".byte "),
+                IntegerType::Short => write!(codegen_context.asm_buf, ".short "),
+                IntegerType::Int => write!(codegen_context.asm_buf, ".long "),
+                IntegerType::Long => write!(codegen_context.asm_buf, ".quad "),
+            }.unwrap();
+            // TODO : validate the nb for its data type
+            writeln!(codegen_context.asm_buf, "{}", nb).unwrap();
+        }, // TODO
+        ExprAst::Char(c) => {
+            let char_val = char_to_u8(c);
+            writeln!(codegen_context.asm_buf, "\t.byte {}", char_val).unwrap();
+        }, // TODO
+        ExprAst::String(s) => {
+            let label_str = generate_string_const(codegen_context, &s);
+            writeln!(codegen_context.asm_buf, "\t.quad {}", label_str).unwrap();
+        }, // TODO
+        ExprAst::Sizeof(arg) => todo!(), // TODO
+        _ => panic!("init not supported : {:?}", cloned_init), // TODO : better error handling
+    }
+}
+
+fn codegen_global_var(codegen_context : &mut CodegenContext, name : &str, var_type : &Type, init : Option<&ExprAst>) -> Result<(), CodegenError> {
+    writeln!(codegen_context.asm_buf, "\t.data").unwrap();
+    writeln!(codegen_context.asm_buf, "\t.global {}", name).unwrap();
+    writeln!(codegen_context.asm_buf, "{}:", name).unwrap();
+    let init = match init {
+        Some(init) => init,
+        None => {
+            // TODO : just zero
+            let var_size = type_size(var_type);
+            writeln!(codegen_context.asm_buf, "\t.zero {}", var_size).unwrap();
+            return Ok(());
+        }
+    };
+    let mut cloned_init = init.clone();
+    optimize_expr(&mut cloned_init); // binop, infix, etc will be handled here
+    codegen_global_var_init(codegen_context, cloned_init, var_type);
+    Ok(())
+}
+
 fn codegen_toplevel(codegen_context : &mut CodegenContext, top_level_ast : &TopLevelAst) -> Result<(), CodegenError> {
     match top_level_ast {
         TopLevelAst::Function { name, body, return_type, args, is_variadic } => codegen_function(codegen_context, name, body, return_type, args, *is_variadic),
@@ -1343,6 +1404,7 @@ fn codegen_toplevel(codegen_context : &mut CodegenContext, top_level_ast : &TopL
             codegen_func_proto(codegen_context, name, return_type, args, *is_variadic);
             Ok(())
         },
+        TopLevelAst::GlobalVar { name, var_type, init } => codegen_global_var(codegen_context, name, var_type, init.as_ref()),
         TopLevelAst::Typedef { .. } => Ok(()),
     }
 }

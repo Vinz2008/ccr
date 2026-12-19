@@ -73,7 +73,7 @@ fn optimize_infix_op(infix_expr : &mut ExprAst){
     }
 }
 
-fn optimize_expr(expr : &mut ExprAst){
+pub(crate) fn optimize_expr(expr : &mut ExprAst){
     match expr {
         ExprAst::Number(_) | ExprAst::Char(_) => {},
         ExprAst::BinOp { .. } => optimize_binop(expr),
@@ -209,6 +209,7 @@ pub(crate) fn optimize(ast : &mut Vec<TopLevelAst>, opt_level : OptLevel){
             TopLevelAst::Function { name: _, args: _, body, return_type: _, is_variadic: _ } => {
                 optimize_function(body);
             }
+            TopLevelAst::GlobalVar { name, var_type, init } => {},
         }
     }
 }
