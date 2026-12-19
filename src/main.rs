@@ -1,4 +1,4 @@
-use std::{fs, process::ExitCode};
+use std::{ffi::OsString, fs, path::PathBuf, process::ExitCode};
 
 use crate::{assembler::assemble, codegen::codegen, lexer::lex, linker::link, messages::print_lexer_error, optimizer::optimize, options::{OptLevel, parse_options}, parser::parse, preprocessor::preprocess};
 
@@ -60,7 +60,9 @@ fn main() -> ExitCode {
             return ExitCode::FAILURE;
         }
     } else if options.should_assemble {
-        assemble(asm_path);
+        let os_str = OsString::from_iter([asm_path.file_stem().unwrap(), ".o".as_ref()]);
+        let object_file = PathBuf::from(os_str);
+        assemble(asm_path, &object_file);
     }
     ExitCode::SUCCESS
 }

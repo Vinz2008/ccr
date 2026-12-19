@@ -40,11 +40,17 @@ def run_test(test_file : str, should_fail : bool):
     out_stdout, _ = pipe.communicate()
     return_code = pipe.returncode
 
-    pipe = subprocess.Popen(output_file, shell=True, stdout=subprocess.PIPE)
-    out_stdout, _ = pipe.communicate()
-    a_out_return_code = pipe.returncode
-    compiler_succeeded = return_code == 0 and not has_crashed(a_out_return_code)
-    if (should_fail and not compiler_succeeded) or (not should_fail and compiler_succeeded):
+    compiler_succeeded = return_code == 0
+
+    running_a_out_succeeded = True
+    if not should_fail:
+        pipe = subprocess.Popen(output_file, shell=True, stdout=subprocess.PIPE)
+        out_stdout, _ = pipe.communicate()
+        a_out_return_code = pipe.returncode
+        running_a_out_succeeded = not has_crashed(a_out_return_code)
+
+    succeeded = ((should_fail and not compiler_succeeded) or (not should_fail and compiler_succeeded)) and running_a_out_succeeded
+    if succeeded:
         passed_tests += 1
         print("✅")
     else:
