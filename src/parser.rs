@@ -431,10 +431,8 @@ fn is_right_associative(binop : BinaryOp) -> bool {
 
 fn parse_binop(context : &mut ParserContext, mut lhs : ExprAst, min_prec : u8) -> Result<ExprAst, ParserError> {
     let mut peek_tok = context.tokens.front().cloned();
-    dbg!(&peek_tok);
     while let Some(Token::Operator(op)) = peek_tok {
         let binop = op.try_into()?;
-        dbg!(binop);
         if get_prec(binop) < min_prec {
             break;
         }
@@ -463,7 +461,6 @@ fn parse_binop(context : &mut ParserContext, mut lhs : ExprAst, min_prec : u8) -
 
 fn parse_expr(context : &mut ParserContext) -> Result<ExprAst, ParserError> {
     let lhs = parse_unary(context)?;
-    dbg!(&lhs);
     parse_binop(context, lhs, 0)
 }
 

@@ -22,9 +22,15 @@ pub(crate) enum CodegenError {
     VarAlreadyExists(Box<str>),
 }
 
+enum VarStorage {
+    StackOff(u32),
+    GlobalVar,
+    Function,
+}
+
 pub(crate) struct Var {
     pub var_type: Type,
-    stack_offset : Option<u32>,
+    storage : VarStorage
 }
 
 struct Scope {
@@ -58,13 +64,22 @@ fn codegen_char(c : char) -> Value {
     Value::Constant(c as i64)
 }
 
+fn get_var_mem_addr(var_name : &str, var : &Var) -> MemAddr {
+    match var.storage {
+        VarStorage::StackOff(stack_off) => mem_addr_from_stack_off(stack_off),
+        VarStorage::GlobalVar => {
+            MemAddr::Offset { reg: Reg::Rip, off: Offset::Label(Box::from(var_name)) }
+        }, // TODO
+        VarStorage::Function => panic!(), // TODO : better error handling ?
+    }
+}
+
 fn codegen_assign(codegen_context : &mut CodegenContext, lhs : &ExprAst, rhs : &ExprAst, assign_type : &Type) -> Result<Value, CodegenError> {
     // TODO : instead of this, just use a function that will be used for & to get the addr of an expr ?
     let mem_addr = match lhs {
         ExprAst::VarUse(var_ident) => {
             let var = codegen_context.get_var(var_ident.as_ref())?;
-            let stack_offset = var.stack_offset.unwrap();
-            mem_addr_from_stack_off(stack_offset)
+            get_var_mem_addr(var_ident, var)
         },
         _ => panic!("lvalue not implemented : {:?}", lhs),
     };
@@ -278,8 +293,7 @@ fn codegen_postfix(codegen_context : &mut CodegenContext, val : &ExprAst, op : P
     let mem_addr = match val {
         ExprAst::VarUse(var_ident) => {
             let var = codegen_context.get_var(var_ident.as_ref())?;
-            let stack_offset = var.stack_offset.unwrap();
-            mem_addr_from_stack_off(stack_offset)
+            get_var_mem_addr(var_ident, var)
         },
         _ => panic!("lvalue not implemented : {:?}", val),
     };
@@ -313,13 +327,20 @@ fn codegen_var_use(codegen_context : &mut CodegenContext, var_name : &str) -> Re
     
     let reg = codegen_context.next_reg().unwrap();
     let var = codegen_context.get_var(var_name)?;
-    match var.stack_offset{
-        Some(stack_offset) => {
-            let var_type = &var.var_type;
-            let mov_type = asm_type_from_type(var_type);
+    let var_type = &var.var_type;
+    let mov_type = asm_type_from_type(var_type);
+    match var.storage {
+        VarStorage::StackOff(stack_offset) => {
             emit_mov(codegen_context, &WriteVal::Reg(reg), Value::Mem(mem_addr_from_stack_off(stack_offset)), mov_type);
         },
-        None => {
+        VarStorage::GlobalVar => {
+            let mem_addr = MemAddr::Offset { 
+                reg: Reg::Rip, 
+                off: Offset::Label(Box::from(var_name)) 
+            };
+            emit_mov(codegen_context, &WriteVal::Reg(reg), Value::Mem(mem_addr), mov_type);
+        }
+        VarStorage::Function => {
             // static functions
             writeln!(codegen_context.asm_buf, "\tlea {}, [rip+{}]", reg.to_addressing_str(AsmType::Qword), var_name).unwrap();
         }
@@ -357,7 +378,7 @@ fn codegen_sizeof(codegen_context : &CodegenContext, sizeof_arg : &SizeofArg) ->
     let type_size = match sizeof_arg {
         SizeofArg::Type(t) => type_size(t),
         SizeofArg::Expr(e) => {
-            type_size(&e.get_type(&codegen_context.vars))
+            type_size(&e.get_type(&codegen_context.local_vars))
         }
     };
     Value::Constant(type_size as i64)
@@ -370,15 +391,15 @@ fn codegen_expr(codegen_context : &mut CodegenContext, ast : &ExprAst) -> Result
         ExprAst::Sizeof(sizeof_arg) => codegen_sizeof(codegen_context, sizeof_arg),
         ExprAst::VarUse(var_name) => codegen_var_use(codegen_context, var_name)?,
         ExprAst::BinOp { lhs, op, rhs } => {
-            let expr_type = ast.get_type(&codegen_context.vars);
+            let expr_type = ast.get_type(&codegen_context.local_vars);
             codegen_binop(codegen_context, lhs.as_ref(), *op, rhs.as_ref(), &expr_type)?
         },
         ExprAst::InfixOp { op, val } => {
-            let expr_type = ast.get_type(&codegen_context.vars);
+            let expr_type = ast.get_type(&codegen_context.local_vars);
             codegen_infix(codegen_context, *op, val.as_ref(), &expr_type)?
         }
         ExprAst::PostfixOp { val, op } => {
-            let expr_type = ast.get_type(&codegen_context.vars);
+            let expr_type = ast.get_type(&codegen_context.local_vars);
             codegen_postfix(codegen_context, val, *op, &expr_type)?
         }
         ExprAst::FunctionCall { fun, args } => {
@@ -408,9 +429,9 @@ fn codegen_var_decl(codegen_context : &mut CodegenContext, name : &str, var_type
     
     let type_size = type_size(var_type);
     let stack_offset = codegen_context.get_var_stack_offset(type_size);
-    codegen_context.add_var(Box::from(name), Var { 
-        var_type: var_type.clone(), 
-        stack_offset: Some(stack_offset),
+    codegen_context.add_local_var(Box::from(name), Var { 
+        var_type: var_type.clone(),
+        storage: VarStorage::StackOff(stack_offset),
     })?;
 
     if let Some(init) = init {
@@ -612,6 +633,13 @@ fn codegen_global_var(codegen_context : &mut CodegenContext, name : &str, var_ty
     writeln!(codegen_context.asm_buf, "\t.data").unwrap();
     writeln!(codegen_context.asm_buf, "\t.global {}", name).unwrap();
     writeln!(codegen_context.asm_buf, "{}:", name).unwrap();
+
+    let var = Var { 
+        var_type: var_type.clone(), 
+        storage: VarStorage::GlobalVar,
+    };
+    codegen_context.add_global_var(Box::from(name), var)?;
+
     let init = match init {
         Some(init) => init,
         None => {
@@ -624,6 +652,7 @@ fn codegen_global_var(codegen_context : &mut CodegenContext, name : &str, var_ty
     let mut cloned_init = init.clone();
     optimize_expr(&mut cloned_init); // binop, infix, etc will be handled here
     codegen_global_var_init(codegen_context, cloned_init, var_type);
+
     Ok(())
 }
 

@@ -35,7 +35,15 @@ pub(crate) enum MemAddr {
 }
 
 impl MemAddr {
-    fn to_addressing_str(&self, s : &mut String){
+    fn to_addressing_str(&self, s : &mut String, reg_type : AsmType){
+        let prefix = match reg_type {
+            AsmType::Byte => "byte ptr",
+            AsmType::Word => "word ptr",
+            AsmType::Dword => "dword ptr",
+            AsmType::Qword => "qword ptr",
+        };
+        s.push_str(prefix);
+        s.push(' ');
         match self {
             MemAddr::Offset { reg, off } => {
                 write!(s, "[{}", reg.to_addressing_str(AsmType::Qword)).unwrap();
@@ -57,7 +65,7 @@ impl WriteVal {
         s.clear();
         match self {
             WriteVal::Reg(reg) => s.push_str(reg.to_addressing_str(reg_type)),
-            WriteVal::Mem(mem_addr) => mem_addr.to_addressing_str(s),
+            WriteVal::Mem(mem_addr) => mem_addr.to_addressing_str(s, reg_type),
         }
     }
 }

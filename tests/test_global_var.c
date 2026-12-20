@@ -4,7 +4,6 @@ char c = 'a';
 const char* s = "test";
 
 int main(){
-    int l = 4;
-    l = 3;
-    // a = 3;
+    a = 3;
+    int l = a;
 }

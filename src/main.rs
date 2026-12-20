@@ -17,7 +17,6 @@ mod messages;
 // TODO : maybe test something like compact_str ?
 // TODO : depending on the type of the errors and returns, should I box the errors ? (especially when the normal error is small for ex (), but really benchmark it to see if it changes something)
 
-// TODO : add global variables
 // TODO : add logical operators
 // TODO : add continue and break
 // TODO : add switch

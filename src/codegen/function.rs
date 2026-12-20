@@ -1,6 +1,6 @@
 use arrayvec::ArrayVec;
 
-use crate::{codegen::{AsmType, CodegenError, RET_LABEL_PREFIX, Var, asm_type_from_type, codegen_cast, codegen_expr, codegen_statement, context::CodegenContext, emit_binary_instr, emit_mov, emit_single_op_instr, mem_addr_from_stack_off, regs::Reg, type_size, values::{Value, WriteVal}}, parser::{Arg, ExprAst, StatementAst}, types::{FunctionType, Type}};
+use crate::{codegen::{AsmType, CodegenError, RET_LABEL_PREFIX, Var, VarStorage, asm_type_from_type, codegen_cast, codegen_expr, codegen_statement, context::CodegenContext, emit_binary_instr, emit_mov, emit_single_op_instr, mem_addr_from_stack_off, regs::Reg, type_size, values::{Value, WriteVal}}, parser::{Arg, ExprAst, StatementAst}, types::{FunctionType, Type}};
 
 use std::fmt::Write as _;
 
@@ -52,9 +52,9 @@ pub(crate) fn codegen_function(codegen_context : &mut CodegenContext, name : &st
         let var_size = type_size(&arg.arg_type);
         let stack_offset = codegen_context.get_var_stack_offset(var_size);
         stack_offsets.push(stack_offset);
-        codegen_context.vars.insert(arg.name.clone(), Var { 
-            var_type: arg.arg_type.clone(), 
-            stack_offset: Some(stack_offset),
+        codegen_context.local_vars.insert(arg.name.clone(), Var { 
+            var_type: arg.arg_type.clone(),
+            storage: VarStorage::StackOff(stack_offset),
         });
     }
 
@@ -75,7 +75,7 @@ pub(crate) fn codegen_function(codegen_context : &mut CodegenContext, name : &st
     codegen_context.end_scope();
 
     for arg in args {
-        codegen_context.vars.remove(&arg.name);
+        codegen_context.local_vars.remove(&arg.name);
     }
     let vars_stack_size = codegen_context.get_max_stack_offset();
     let fun_buf = codegen_context.end_function();
@@ -117,22 +117,32 @@ pub(crate) fn codegen_function(codegen_context : &mut CodegenContext, name : &st
     codegen_context.asm_buf.push_str("\tret\n");
 
     let args_type = args.iter().map(|arg| arg.arg_type.clone()).collect::<Box<[_]>>();
-    codegen_context.vars.insert(Box::from(name), Var { var_type: Type::Function(Box::new(FunctionType {
+    let func_type = FunctionType {
         ret_type: return_type.clone(),
         args_type,
         is_variadic
-    })), stack_offset: None });
+    };
+    let var = Var { 
+        var_type: Type::Function(Box::new(func_type)),
+        storage: VarStorage::Function,
+    };
+    codegen_context.local_vars.insert(Box::from(name), var);
 
     Ok(())
 }
 
 pub(crate) fn codegen_func_proto(codegen_context : &mut CodegenContext, name : &str, return_type : &Type, args : &[Arg], is_variadic : bool){
     let args_type = args.iter().map(|arg| arg.arg_type.clone()).collect::<Box<[_]>>();
-    codegen_context.vars.insert(Box::from(name), Var { var_type: Type::Function(Box::new(FunctionType {
+    let func_type = FunctionType {
         ret_type: return_type.clone(),
         args_type,
         is_variadic,
-    })), stack_offset: None });
+    };
+    let var = Var { 
+        var_type: Type::Function(Box::new(func_type)), 
+        storage: VarStorage::Function,
+    };
+    codegen_context.local_vars.insert(Box::from(name), var);
 }
 
 fn get_function_type(t : &Type) -> Result<FunctionType, CodegenError> {
@@ -153,10 +163,10 @@ fn codegen_indirect_call(codegen_context : &mut CodegenContext, fun : &ExprAst) 
 
 pub(crate) fn codegen_function_call(codegen_context : &mut CodegenContext, fun : &ExprAst, args : &[ExprAst]) -> Result<Value, CodegenError> {
     let mut args_values = args.iter().map(|arg| codegen_expr(codegen_context, arg)).collect::<Result<Box<_>, _>>()?;
-    let args_types = args.iter().map(|arg| arg.get_type(&codegen_context.vars)).collect::<Box<_>>();
+    let args_types = args.iter().map(|arg| arg.get_type(&codegen_context.local_vars)).collect::<Box<_>>();
     let args_asm_types = args_types.iter().map(asm_type_from_type).collect::<Box<_>>();
 
-    let expr_type = fun.get_type(&codegen_context.vars);
+    let expr_type = fun.get_type(&codegen_context.local_vars);
     let proto_fun_type = get_function_type(&expr_type)?;
     let proto_args_types = proto_fun_type.args_type;
     let proto_args_asm_types = proto_args_types.iter().map(asm_type_from_type).collect::<Box<_>>();
@@ -211,11 +221,11 @@ pub(crate) fn codegen_function_call(codegen_context : &mut CodegenContext, fun :
 
     match fun {
         ExprAst::VarUse(fun_name) => {
-            let is_indirect_call = codegen_context.get_var(fun_name)?.stack_offset.is_some();
-            if is_indirect_call{
-                codegen_indirect_call(codegen_context, fun)?;
-            } else {
+            let is_direct_call = matches!(codegen_context.get_var(fun_name)?.storage, VarStorage::Function);
+            if is_direct_call {
                 writeln!(codegen_context.asm_buf, "\tcall {}", fun_name).unwrap();
+            } else {
+                codegen_indirect_call(codegen_context, fun)?;
             }
         }
         _ => {

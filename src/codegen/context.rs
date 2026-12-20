@@ -10,7 +10,8 @@ pub(crate) struct CodegenContext {
     pub value_buf : String,
     pub used_regs : [bool; Reg::Count as usize], // TODO : better reg allocation
     pub this_fun_used_regs : [bool; Reg::Count as usize],
-    pub vars : FxHashMap<Box<str>, Var>,
+    pub local_vars : FxHashMap<Box<str>, Var>,
+    pub global_vars : FxHashMap<Box<str>, Var>,
     current_stack_offset : u32,
     max_stack_offset : u32,
     pub current_fun_name : Option<Box<str>>,
@@ -39,7 +40,8 @@ impl CodegenContext {
             value_buf : String::with_capacity(3),
             used_regs: init_used_regs(),
             this_fun_used_regs: init_used_regs(),
-            vars: FxHashMap::default(),
+            local_vars: FxHashMap::default(),
+            global_vars: FxHashMap::default(),
             scopes: Vec::new(),
             current_stack_offset : 0,
             max_stack_offset: 0,
@@ -116,8 +118,8 @@ impl CodegenContext {
         self.max_stack_offset
     }
 
-    pub(crate) fn add_var(&mut self, name : Box<str>, var : Var) -> Result<(), CodegenError> {
-        let name = match self.vars.entry(name){
+    pub(crate) fn add_local_var(&mut self, name : Box<str>, var : Var) -> Result<(), CodegenError> {
+        let name = match self.local_vars.entry(name){
             Entry::Vacant(entry) => {
                 let name = entry.key().clone();
                 entry.insert(var);
@@ -129,8 +131,22 @@ impl CodegenContext {
         Ok(())
     }
 
+    pub(crate) fn add_global_var(&mut self, name : Box<str>, var : Var) -> Result<(), CodegenError> {
+        match self.global_vars.entry(name){
+            Entry::Vacant(entry) => entry.insert(var),
+            Entry::Occupied(entry) => return Err(CodegenError::VarAlreadyExists(entry.key().clone())),
+        };
+        Ok(())
+    }
+
     pub(crate) fn get_var(&self, var_name : &str) -> Result<&Var, CodegenError> {
-        self.vars.get(var_name).ok_or_else(|| CodegenError::VarNotFound(Box::from(var_name)))
+        if let Some(var) = self.local_vars.get(var_name) {
+            return Ok(var);
+        }
+        if let Some(var) = self.global_vars.get(var_name) {
+            return Ok(var);
+        }
+        Err(CodegenError::VarNotFound(Box::from(var_name)))
     }
 
     pub(crate) fn start_scope(&mut self){
@@ -140,7 +156,7 @@ impl CodegenContext {
     pub(crate) fn end_scope(&mut self){
         let removed_scope = self.scopes.pop().expect("missing scope");
         for var in removed_scope.vars {
-            self.vars.remove(&var).unwrap();
+            self.local_vars.remove(&var).unwrap();
         }
         self.current_stack_offset = removed_scope.old_stack_off;
     }
