@@ -110,7 +110,7 @@ impl CodegenContext {
         if self.current_stack_offset > self.max_stack_offset {
             self.max_stack_offset = self.current_stack_offset;
         }
-        // TODO : add to rsp (then need to remove from it when ending the scope ?) ?
+
         self.current_stack_offset
     }
 

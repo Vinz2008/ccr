@@ -56,7 +56,15 @@ fn make_char_printable(c : char) -> ArrayString<4> {
         '\n' => {
             s.push_str("\\n");
         },
-        // TODO : add \t, etc support
+        '\t' => {
+            s.push_str("\\t");
+        }
+        '\r' => {
+            s.push_str("\\r");
+        }
+        '\0' => {
+            s.push_str("\\0");
+        }
         c => {
             s.push(c);
         }

@@ -3,15 +3,7 @@ use crate::{codegen::{context::CodegenContext, regs::Reg, values::{MemAddr, Offs
 use std::fmt::Write as _;
 
 pub(crate) fn emit_binary_instr(codegen_context : &mut CodegenContext, instruction : &str, to : &WriteVal, from : &Value, reg_type : AsmType){
-    let mut instruction = instruction.to_owned();
-    /*if matches!(to, WriteVal::Mem(_)) {
-        instruction = match reg_type {
-            AsmType::Qword => format!("{} qword ptr", instruction),
-            AsmType::Dword => format!("{} dword ptr", instruction),
-            AsmType::Word => format!("{} word ptr", instruction),
-            AsmType::Byte => format!("{} byte ptr", instruction),
-        }
-    }*/
+    let instruction = instruction.to_owned();
     to.to_addressing_str(&mut codegen_context.value_buf, reg_type);
     write!(codegen_context.asm_buf, "\t{} {}, ", instruction, codegen_context.value_buf).unwrap();
     from.to_addressing_str(&mut codegen_context.value_buf, reg_type);

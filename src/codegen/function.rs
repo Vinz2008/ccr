@@ -99,6 +99,10 @@ pub(crate) fn codegen_function(codegen_context : &mut CodegenContext, name : &st
 
     codegen_context.asm_buf.push_str(&fun_buf);
 
+    if name == "main" {
+        emit_binary_instr(codegen_context, "xor", &WriteVal::Reg(Reg::Rax), &Value::Reg(Reg::Rax), AsmType::Qword);
+    }
+
     writeln!(codegen_context.asm_buf, "{}_{}:", RET_LABEL_PREFIX, name).unwrap();
     for &reg in CALLEE_SAVED_REGS.iter().rev() {
         if codegen_context.this_fun_used_regs[reg as usize]{
@@ -111,9 +115,7 @@ pub(crate) fn codegen_function(codegen_context : &mut CodegenContext, name : &st
     }
 
     codegen_context.asm_buf.push_str(FUN_EPILOGUE);
-    if name == "main" {
-        emit_binary_instr(codegen_context, "xor", &WriteVal::Reg(Reg::Rax), &Value::Reg(Reg::Rax), AsmType::Qword);
-    }
+    
     codegen_context.asm_buf.push_str("\tret\n");
 
     let args_type = args.iter().map(|arg| arg.arg_type.clone()).collect::<Box<[_]>>();

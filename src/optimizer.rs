@@ -98,9 +98,15 @@ enum StatementChange {
     Remove,
 }
 
-// TODO : change this ? (see comment on top of optimize_function)
 fn remove_statement(statement : &mut StatementAst){
     *statement = StatementAst::Scope { body: Box::new([]) }
+}
+
+fn get_const_bool(expr : &ExprAst) -> Option<bool> {
+    match expr {
+        ExprAst::Number(nb) => Some(*nb != 0),
+        _ => None,
+    }
 }
 
 fn optimize_statement(statement : &mut StatementAst) -> StatementChange {
@@ -118,7 +124,6 @@ fn optimize_statement(statement : &mut StatementAst) -> StatementChange {
         },
         StatementAst::If { condition, if_body, else_body } => {
             optimize_expr(condition);
-            // TODO : if the condition becomes a constant, just "evaluate" it (just replace it with the content of one branch)
             let if_change = optimize_statement(if_body);
             let else_change = match else_body {
                 Some(else_body) => optimize_statement(else_body),
@@ -133,9 +138,27 @@ fn optimize_statement(statement : &mut StatementAst) -> StatementChange {
             if if_change == StatementChange::Remove {
                 remove_statement(if_body);
             }
+            // TODO : move the evaluation of the bool before the optimization of each branch to not do additional work for nothing
+            let b = get_const_bool(condition);
+            if let Some(b) = b {
+                let new_statement = if b {
+                    if_body.as_ref().clone() // TODO : optimize this ?
+                } else {
+                    match else_body.take(){
+                        Some(else_body) => *else_body,
+                        None => return StatementChange::Remove,
+                    }
+                };
+                *statement = new_statement;
+            }
         }
         StatementAst::While { condition, body } | StatementAst::DoWhile { condition, body } => {
             optimize_expr(condition);
+            let b = get_const_bool(condition);
+            if let Some(b) = b && !b && expr_has_no_side_effects(condition) {
+                return StatementChange::Remove;
+            }
+            
             let body_change = optimize_statement(body);
             if body_change == StatementChange::Remove && expr_has_no_side_effects(condition){
                 return StatementChange::Remove;
@@ -164,8 +187,10 @@ fn optimize_statement(statement : &mut StatementAst) -> StatementChange {
             let mut idx_to_remove = Vec::new();
             for (idx, s) in body.iter_mut().enumerate() {
                 let statement_change = optimize_statement(s);
+
                 if statement_change != StatementChange::Remove {
                     is_all_removed = false;
+                } else {
                     idx_to_remove.push(idx);
                 }
             }
@@ -183,7 +208,7 @@ fn optimize_statement(statement : &mut StatementAst) -> StatementChange {
     StatementChange::DoNothing
 }
 
-// TODO : should I transform the ast to use vecs instead of Box<[]> to be able to remove/push from the list of statements ? or should I just do the round trip box[] -> vec -> box[] for it ?
+
 fn optimize_function(statements : &mut Box<[StatementAst]>){
     let mut idx_to_remove = Vec::new();
     for (idx, statement) in statements.iter_mut().enumerate() {
