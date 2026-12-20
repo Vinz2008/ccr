@@ -111,7 +111,11 @@ fn optimize_statement(statement : &mut StatementAst) -> StatementChange {
             }
         }
         StatementAst::Return(e) => optimize_expr(e),
-        StatementAst::Var { name: _, var_type: _, val } => optimize_expr(val),
+        StatementAst::Var { name: _, var_type: _, init: val } => {
+            if let Some(val) = val {
+                optimize_expr(val);
+            }
+        },
         StatementAst::If { condition, if_body, else_body } => {
             optimize_expr(condition);
             // TODO : if the condition becomes a constant, just "evaluate" it (just replace it with the content of one branch)

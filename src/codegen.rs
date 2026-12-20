@@ -403,22 +403,24 @@ fn codegen_return(codegen_context : &mut CodegenContext, val : &ExprAst) -> Resu
     Ok(())
 }
 
-fn codegen_var_decl(codegen_context : &mut CodegenContext, name : &str, var_type : &Type, val : &ExprAst) -> Result<(), CodegenError> {
+fn codegen_var_decl(codegen_context : &mut CodegenContext, name : &str, var_type : &Type, init : Option<&ExprAst>) -> Result<(), CodegenError> {
     // TODO : add real scopes support (to reuse stack vars)
-
-    let val = codegen_expr(codegen_context, val)?;
+    
     let type_size = type_size(var_type);
     let stack_offset = codegen_context.get_var_stack_offset(type_size);
     codegen_context.add_var(Box::from(name), Var { 
         var_type: var_type.clone(), 
         stack_offset: Some(stack_offset),
     })?;
-    
 
-    let var_mem = WriteVal::Mem(mem_addr_from_stack_off(stack_offset));
-    let mov_type = asm_type_from_type(var_type);
-    emit_mov(codegen_context, &var_mem, val.clone(), mov_type);
-    codegen_context.unused_value(val);
+    if let Some(init) = init {
+        let val = codegen_expr(codegen_context, init)?;
+        let mov_type = asm_type_from_type(var_type);
+        let var_mem = WriteVal::Mem(mem_addr_from_stack_off(stack_offset));
+        emit_mov(codegen_context, &var_mem, val.clone(), mov_type);
+        codegen_context.unused_value(val);
+    }
+    
     Ok(())
 }
 
@@ -552,7 +554,7 @@ fn codegen_goto(codegen_context : &mut CodegenContext, name : &str) -> Result<()
 fn codegen_statement(codegen_context : &mut CodegenContext, ast : &StatementAst) -> Result<(), CodegenError> {
     match ast {
         StatementAst::Return(val) => codegen_return(codegen_context, val),
-        StatementAst::Var { name, var_type, val } => codegen_var_decl(codegen_context, name, var_type, val),
+        StatementAst::Var { name, var_type, init } => codegen_var_decl(codegen_context, name, var_type, init.as_ref()),
         StatementAst::If { condition, if_body, else_body } => codegen_if(codegen_context, condition, if_body.as_ref(), else_body.as_deref()),
         StatementAst::While { condition, body } => codegen_while(codegen_context, condition, body),
         StatementAst::DoWhile { condition, body } => codegen_do_while(codegen_context, condition, body),

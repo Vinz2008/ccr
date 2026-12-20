@@ -130,7 +130,7 @@ pub(crate) enum StatementAst {
     Var {
         name: Box<str>,
         var_type: Type,
-        val : ExprAst,
+        init : Option<ExprAst>,
     },
     If {
         condition : ExprAst,
@@ -431,8 +431,10 @@ fn is_right_associative(binop : BinaryOp) -> bool {
 
 fn parse_binop(context : &mut ParserContext, mut lhs : ExprAst, min_prec : u8) -> Result<ExprAst, ParserError> {
     let mut peek_tok = context.tokens.front().cloned();
+    dbg!(&peek_tok);
     while let Some(Token::Operator(op)) = peek_tok {
         let binop = op.try_into()?;
+        dbg!(binop);
         if get_prec(binop) < min_prec {
             break;
         }
@@ -442,7 +444,7 @@ fn parse_binop(context : &mut ParserContext, mut lhs : ExprAst, min_prec : u8) -
         peek_tok = context.tokens.front().cloned();
 
         while let Some(Token::Operator(op)) = peek_tok {
-            let binop = op.try_into()?;
+            let binop: BinaryOp = op.try_into()?;
             if get_prec(binop) <= op_prec && (!is_right_associative(binop) || get_prec(binop) != op_prec){
                 break;
             }
@@ -461,6 +463,7 @@ fn parse_binop(context : &mut ParserContext, mut lhs : ExprAst, min_prec : u8) -
 
 fn parse_expr(context : &mut ParserContext) -> Result<ExprAst, ParserError> {
     let lhs = parse_unary(context)?;
+    dbg!(&lhs);
     parse_binop(context, lhs, 0)
 }
 
@@ -537,14 +540,21 @@ fn parse_var_decl(context : &mut ParserContext, mut var_type : Type) -> Result<S
         var_type = Type::Ptr(Box::new(Type::Function(Box::new(fun_type))));
     }
 
-    eat_token!(&mut context.tokens, Token::Operator(Operator::Equal));
-
-    let val = parse_expr(context)?;
+    let val = match context.tokens.front().ok_or(ParserError::UnexpectedEof)? {
+        Token::SemiColon => None,
+        Token::Operator(Operator::Equal) => {
+            pass_token(&mut context.tokens)?;
+            let val = parse_expr(context)?;
+            Some(val)
+        }
+        t => return Err(ParserError::UnexpectedTok(t.clone())),
+    };
+    
 
     Ok(StatementAst::Var { 
         name: ident_str, 
         var_type,
-        val,
+        init: val,
     })
 }
 
@@ -680,7 +690,8 @@ fn parse_statement(context : &mut ParserContext) -> Result<StatementAst, ParserE
                 },
                 Some(_) => {
                     let id = parse_identifier(context, s)?;
-                    parse_postfix_inner(context, id)?
+                    let posfix = parse_postfix_inner(context, id)?;
+                    parse_binop(context, posfix, 0)?
                 } 
                 None => parse_identifier(context, s)?,
             };
