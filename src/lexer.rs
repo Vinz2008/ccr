@@ -1,4 +1,4 @@
-use std::{collections::VecDeque, iter::Peekable, str::Chars};
+use std::{collections::VecDeque, io::ErrorKind::UnexpectedEof, iter::Peekable, str::Chars};
 
 use arrayvec::ArrayString;
 
@@ -86,6 +86,7 @@ pub(crate) enum Token {
     Signed,
     Unsigned,
     Void,
+    Restrict,
     Identifier(Box<str>), // TODO : replace by identifier using a string interner (use FxHashMap, https://github.com/Vinz2008/rustaml/blob/main/src/string_intern.rs or https://matklad.github.io/2020/03/22/fast-simple-rust-interner.html)
     String(Box<str>),
 }
@@ -207,6 +208,37 @@ fn lex_op(context : &mut LexerContext) -> Result<(), LexerError> {
     Ok(())
 }
 
+// TODO : really return the attribute as a token, to then handle it
+fn pass_attribute(context : &mut LexerContext) -> Result<(), LexerError>{
+    while let Some(&c) = context.chars.peek() && c.is_whitespace(){
+        pass_char(context)?;
+    }
+    eat_char(context, '(')?;
+    let mut opened_paren = 1;
+    while let Some(&c) = context.chars.peek(){
+        pass_char(context)?;
+        match c {
+            '(' => {
+                opened_paren += 1;
+            },
+            ')' => {
+                if opened_paren == 0 {
+                    return Err(LexerError::new(LexerErrData::UnexpectedChar(')'), context));
+                }
+                opened_paren -= 1;
+                if opened_paren == 0 {
+                    break;
+                }
+            },
+            _ => {},
+        }
+    }
+    if opened_paren != 0 {
+        return Err(LexerError::new(LexerErrData::UnexpectedEof, context));
+    }
+    Ok(())
+}
+
 
 fn lex_identifier(context : &mut LexerContext) -> Result<(), LexerError>{
     let mut identifier = String::new();
@@ -237,6 +269,8 @@ fn lex_identifier(context : &mut LexerContext) -> Result<(), LexerError>{
         "goto" => Token::Goto,
         "extern" => Token::Extern,
         "typedef" => Token::Typedef,
+        "restrict" | "__restrict" => Token::Restrict,
+        "__attribute__" | "__attribute" => return pass_attribute(context),
         _ => Token::Identifier(identifier.into_boxed_str()),
     };
     context.tokens.push_back(tok);
@@ -253,6 +287,14 @@ fn lex_cpp_metadata(context : &mut LexerContext) -> Result<(), LexerError>{
     // TODO : better parsing of this
     
     eat_char(context, '#')?;
+    if let Some('p') = context.chars.peek(){
+        // is #pragma
+        while let Some(c) = context.chars.peek() && *c != '\n' {
+            pass_char(context)?;
+        }
+        eat_char(context, '\n')?;
+        return Ok(());
+    }
     eat_char(context, ' ')?;
     let nb = lex_nb_inner(context)?;
     eat_char(context, ' ')?;

@@ -47,7 +47,7 @@ fn print_error(basic_infos : &BasicInfos, message : &str, label : &str){
     .with_label(
         Label::new((basic_infos.filename, basic_infos.range.clone())).with_message(label).with_color(a)
     )
-    .finish().print((basic_infos.filename, Source::from(basic_infos.content))).unwrap();
+    .finish().eprint((basic_infos.filename, Source::from(basic_infos.content))).unwrap();
 }
 
 fn make_char_printable(c : char) -> ArrayString<4> {

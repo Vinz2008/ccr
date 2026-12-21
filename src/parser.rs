@@ -307,9 +307,17 @@ fn parse_type(context : &mut ParserContext) -> Result<Type, ParserError> {
         }
         _ => return Err(ParserError::UnexpectedTok(tok)),
     };
-    while let Some(tok) = context.tokens.front() && matches!(tok, Token::Operator(Operator::Mult)) {
-        pass_token(&mut context.tokens)?;
-        parsed_type = Type::Ptr(Box::new(parsed_type));
+    while let Some(tok) = context.tokens.front() {
+        match tok {
+            Token::Operator(Operator::Mult) => {
+                pass_token(&mut context.tokens)?;
+                parsed_type = Type::Ptr(Box::new(parsed_type));
+            },
+            Token::Restrict => {
+                pass_token(&mut context.tokens)?;
+            }
+            _ => break,
+        }
     }
     Ok(parsed_type)
 }
