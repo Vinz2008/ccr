@@ -124,8 +124,7 @@ fn lex_int_inner(context : &mut LexerContext) -> Result<ArrayString<INT_BUF_LEN>
 
 fn parse_nb(numbers : &str) -> i128 {
     // TODO : optimize this by transforming to a smaller number like i64, i32, etc, if small (will it really optimize it ? test it)
-    let nb = numbers.parse::<i128>().unwrap();
-    nb
+    numbers.parse::<i128>().unwrap()
 }
 
 fn lex_int(context : &mut LexerContext) -> Result<i128, LexerError>{
