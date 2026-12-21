@@ -6,7 +6,7 @@ use crate::{lexer::Operator, options::OptLevel, parser::{BinaryOp, ExprAst, Stat
 fn expr_has_no_side_effects(e : &ExprAst) -> bool {
     match e {
         ExprAst::BinOp { lhs: _, op, rhs: _ } => *op != BinaryOp::Equal, 
-        ExprAst::Number(_) | ExprAst::Char(_) | ExprAst::VarUse(_) | ExprAst::String(_) | ExprAst::Sizeof(_) => true,
+        ExprAst::Number(_) | ExprAst::Float(_) | ExprAst::Char(_) | ExprAst::VarUse(_) | ExprAst::String(_) | ExprAst::Sizeof(_) => true,
         ExprAst::FunctionCall { .. } | ExprAst::InfixOp { .. } | ExprAst::PostfixOp { .. } => false,
     }
 }
@@ -106,7 +106,7 @@ fn optimize_infix_op(infix_expr : &mut ExprAst){
 
 pub(crate) fn optimize_expr(expr : &mut ExprAst){
     match expr {
-        ExprAst::Number(_) | ExprAst::Char(_) => {},
+        ExprAst::Number(_) | ExprAst::Char(_) | ExprAst::Float(_) => {},
         ExprAst::BinOp { .. } => optimize_binop(expr),
         ExprAst::InfixOp { .. } => optimize_infix_op(expr),
         ExprAst::PostfixOp { val, op: _ } => {

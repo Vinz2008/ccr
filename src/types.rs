@@ -23,9 +23,16 @@ pub(crate) enum IntegerType {
     Long,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum FloatKind {
+    Double,
+    Float,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum Type {
     Integer(Sign, IntegerType),
+    Float(FloatKind),
     Function(Box<FunctionType>),
     Ptr(Box<Type>), // TODO : need to add char const*
     Void,
@@ -103,6 +110,7 @@ impl ExprAst {
         // TODO : need special handling here for the unary expr - and a static number (if found u32 and then need -, then it becomes a i64 ? check this)
         match self {
             ExprAst::Number(nb) => guess_lit_nb_type(*nb),
+            ExprAst::Float(f) => Type::Float(FloatKind::Double),
             ExprAst::Char(_) => Type::Integer(Sign::Signed, IntegerType::Int),
             ExprAst::Sizeof(_) => Type::Integer(Sign::Unsigned, IntegerType::Long),
             ExprAst::VarUse(ident) => vars.get(ident.as_ref()).or_else(|| panic!("var not found : {}", ident)).unwrap().var_type.clone(), // TODO : better error handling (with a TypeError ?)

@@ -53,6 +53,12 @@ fn codegen_number(nb : i128) -> Value {
     Value::Constant(nb)
 }
 
+fn codegen_float_number(f : f64) -> Value {
+    // TODO : need to generate a .rodata for the number to then load it
+    // TODO : have an optimization for 0 with xorpd
+    todo!()
+}
+
 fn char_to_u8(c : char) -> u8 {
     let mut buf = [0; char::MAX_LEN_UTF8];
     c.encode_utf8(&mut buf);
@@ -462,6 +468,7 @@ fn codegen_sizeof(codegen_context : &CodegenContext, sizeof_arg : &SizeofArg) ->
 fn codegen_expr(codegen_context : &mut CodegenContext, ast : &ExprAst) -> Result<Value, CodegenError> {
     let v = match ast {
         ExprAst::Number(nb) => codegen_number(*nb),
+        ExprAst::Float(f) => codegen_float_number(*f),
         ExprAst::Char(c) => codegen_char(*c),
         ExprAst::Sizeof(sizeof_arg) => codegen_sizeof(codegen_context, sizeof_arg),
         ExprAst::VarUse(var_name) => codegen_var_use(codegen_context, var_name)?,

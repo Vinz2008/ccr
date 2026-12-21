@@ -1,4 +1,4 @@
-use crate::{codegen::{context::CodegenContext, regs::Reg, values::{MemAddr, Offset, Value, WriteVal}}, types::{IntegerType, Type}};
+use crate::{codegen::{context::CodegenContext, regs::Reg, values::{MemAddr, Offset, Value, WriteVal}}, types::{FloatKind, IntegerType, Type}};
 
 use std::fmt::Write as _;
 
@@ -37,7 +37,7 @@ pub(crate) fn emit_mov(codegen_context : &mut CodegenContext, to : &WriteVal, mu
     emit_binary_instr(codegen_context, "mov", to, &from, reg_type);
 }
 
-pub(crate) fn type_size_integer(integer_type : IntegerType) -> u32 {
+fn type_size_integer(integer_type : IntegerType) -> u32 {
     match integer_type {
         IntegerType::Char => 1,
         IntegerType::Short => 2,
@@ -46,15 +46,23 @@ pub(crate) fn type_size_integer(integer_type : IntegerType) -> u32 {
     }
 }
 
+fn type_size_float(f : FloatKind) -> u32 {
+    match f {
+        FloatKind::Float => 4,
+        FloatKind::Double => 8,
+    }
+}
+
 pub(crate) fn type_size(var_type : &Type) -> u32 {
     match var_type {
         Type::Integer(_, integer_type) => type_size_integer(*integer_type),
+        Type::Float(f) => type_size_float(*f),
         Type::Function(_) | Type::Ptr { .. } => 8,
         Type::Void => panic!("trying to get size of incomplete type : {:?}", var_type), // TODO : better error handling
     }
 }
 
-pub(crate) fn asm_type_from_type_integer(t : IntegerType) -> AsmType{
+fn asm_type_from_type_integer(t : IntegerType) -> AsmType{
     match t {
         IntegerType::Char => AsmType::Byte,
         IntegerType::Short => AsmType::Word,
@@ -66,6 +74,7 @@ pub(crate) fn asm_type_from_type_integer(t : IntegerType) -> AsmType{
 pub(crate) fn asm_type_from_type(t : &Type) -> AsmType {
     match t {
         Type::Integer(_, i_t) => asm_type_from_type_integer(*i_t),
+        Type::Float(f) => todo!(), // TODO (do I need to change type of mov because of it ? add a special type of AsmType for it ?)
         Type::Function(_) | Type::Ptr { .. } => AsmType::Qword,
         Type::Void => panic!("trying to use a incomplete type : {:?}", t),
     }

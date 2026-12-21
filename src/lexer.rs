@@ -1,4 +1,4 @@
-use std::{collections::VecDeque, io::ErrorKind::UnexpectedEof, iter::Peekable, str::Chars};
+use std::{collections::VecDeque, fmt::Write as _, iter::Peekable, str::Chars};
 
 use arrayvec::ArrayString;
 
@@ -57,6 +57,7 @@ pub(crate) enum Operator {
 #[derive(Debug, Clone)]
 pub(crate) enum Token {
     Number(i128),
+    FloatNb(f64),
     Operator(Operator),
     CharLit(char),
     LeftParen, // ( 
@@ -106,24 +107,50 @@ fn eat_char(context : &mut LexerContext, expected_c : char) -> Result<(), LexerE
     Ok(())
 }
 
-fn lex_nb_inner(context : &mut LexerContext) -> Result<i128, LexerError>{
-    let mut numbers = ArrayString::<19>::new();
+const INT_BUF_LEN : usize = 19;
+const FLOAT_BUF_LEN : usize = INT_BUF_LEN * 2 + 1;
+
+fn lex_int_inner(context : &mut LexerContext) -> Result<ArrayString<INT_BUF_LEN>, LexerError> {
+    let mut numbers = ArrayString::<INT_BUF_LEN>::new();
     let mut c = context.chars.peek().copied();
-    while let Some('0'..='9') = c {
+     while let Some('0'..='9') = c {
         let c_u = c.unwrap();
         pass_char(context)?;
         numbers.try_push(c_u).map_err(|_| LexerError::new(LexerErrData::TooLongNumber { nb: format!("{}{}", numbers, c_u).into_boxed_str() }, context))?;
         c = context.chars.peek().copied();
     }
+    Ok(numbers)
+}
 
+fn parse_nb(numbers : &str) -> i128 {
     // TODO : optimize this by transforming to a smaller number like i64, i32, etc, if small (will it really optimize it ? test it)
-    let nb = numbers.as_str().parse::<i128>().unwrap();
+    let nb = numbers.parse::<i128>().unwrap();
+    nb
+}
+
+fn lex_int(context : &mut LexerContext) -> Result<i128, LexerError>{
+    let numbers = lex_int_inner(context)?;
+
+    let nb = parse_nb(&numbers);
     Ok(nb)
 }
 
+
 fn lex_nb(context : &mut LexerContext) -> Result<(), LexerError> {
-    let nb = lex_nb_inner(context)?;
-    context.tokens.push_back(Token::Number(nb));
+    let numbers = lex_int_inner(context)?;
+    let tok = if let Some('.') = context.chars.peek(){
+        pass_char(context)?;
+        // TODO : add checks (for too long decimal part) ? and check if the decimal part can't be longer than 19 chars ?
+        let decimal_part = lex_int_inner(context)?;
+        let mut float_buf = ArrayString::<FLOAT_BUF_LEN>::new();
+        write!(&mut float_buf, "{}.{}", numbers, decimal_part).unwrap();
+        let f = float_buf.parse::<f64>().unwrap();
+        Token::FloatNb(f)
+    } else {
+        let nb = parse_nb(&numbers);
+        Token::Number(nb)
+    };
+    context.tokens.push_back(tok);
     Ok(())
 }
 
@@ -296,7 +323,7 @@ fn lex_cpp_metadata(context : &mut LexerContext) -> Result<(), LexerError>{
         return Ok(());
     }
     eat_char(context, ' ')?;
-    let nb = lex_nb_inner(context)?;
+    let nb = lex_int(context)?;
     eat_char(context, ' ')?;
     eat_char(context, '\"')?;
     let mut filename = String::new();

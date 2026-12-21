@@ -2,7 +2,7 @@ use std::collections::VecDeque;
 
 use rustc_hash::FxHashMap;
 
-use crate::{lexer::{Operator, Token}, types::{FunctionType, IntegerType, Sign, Type}};
+use crate::{lexer::{Operator, Token}, types::{FloatKind, FunctionType, IntegerType, Sign, Type}};
 
 #[derive(Debug)]
 struct Typedef {
@@ -101,6 +101,7 @@ pub(crate) enum SizeofArg {
 #[derive(Debug, Clone)]
 pub(crate) enum ExprAst {
     Number(i128),
+    Float(f64),
     Char(char),
     BinOp {
         lhs : Box<ExprAst>,
@@ -292,7 +293,14 @@ fn parse_type(context : &mut ParserContext) -> Result<Type, ParserError> {
     let tok = context.tokens.front().ok_or(ParserError::UnexpectedEof)?.clone();
     let mut parsed_type = match tok {
         Token::Signed | Token::Unsigned | Token::Short | Token::Long | Token::Int | Token::Char => parse_int_type(&mut context.tokens)?,
-        Token::Float | Token::Double => todo!(), // TODO
+        Token::Float => {
+            pass_token(&mut context.tokens)?;
+            Type::Float(FloatKind::Float)
+        },
+        Token::Double => {
+            pass_token(&mut context.tokens)?;
+            Type::Float(FloatKind::Double)
+        }
         Token::Void => {
             pass_token(&mut context.tokens)?;
             // TODO : should error if signedness is specified (signed or unsigned)
@@ -360,6 +368,7 @@ fn parse_primary(context : &mut ParserContext) -> Result<ExprAst, ParserError> {
     let t = pass_token(&mut context.tokens)?;
     let e = match t {
         Token::Number(nb) => ExprAst::Number(nb),
+        Token::FloatNb(f) => ExprAst::Float(f),
         Token::Identifier(ident) => parse_identifier(context, ident)?,
         Token::CharLit(c) => ExprAst::Char(c),
         Token::LeftParen => {
