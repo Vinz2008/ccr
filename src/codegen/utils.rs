@@ -74,3 +74,7 @@ pub(crate) fn asm_type_from_type(t : &Type) -> AsmType {
 pub(crate) fn mem_addr_from_stack_off(stack_offset : u32) -> MemAddr {
     MemAddr::Offset { reg: Reg::Rbp, off: Offset::Constant(-(stack_offset as i32)) }
 }
+
+pub(crate) fn enter_label(codegen_context : &mut CodegenContext, label : &str){
+    writeln!(codegen_context.asm_buf, "{}:", label).unwrap();
+}

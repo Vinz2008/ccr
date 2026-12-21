@@ -2,7 +2,7 @@ use std::{fmt::Write as _, fs::File, io::Write as _, mem, path::Path};
 
 use rustc_hash::FxHashSet;
 
-use crate::{codegen::{context::CodegenContext, function::{codegen_func_proto, codegen_function, codegen_function_call}, regs::Reg, utils::{AsmType, asm_type_from_type, emit_binary_instr, emit_mov, emit_single_op_instr, mem_addr_from_stack_off}, values::{MemAddr, Offset, Value, WriteVal}}, lexer::Operator, optimizer::optimize_expr, parser::{BinaryOp, ExprAst, PostfixOp, SizeofArg, StatementAst, TopLevelAst}, types::{IntegerType, Sign, Type}};
+use crate::{codegen::{context::CodegenContext, function::{codegen_func_proto, codegen_function, codegen_function_call}, regs::Reg, utils::{AsmType, asm_type_from_type, emit_binary_instr, emit_mov, emit_single_op_instr, mem_addr_from_stack_off, enter_label}, values::{MemAddr, Offset, Value, WriteVal}}, lexer::Operator, optimizer::optimize_expr, parser::{BinaryOp, ExprAst, PostfixOp, SizeofArg, StatementAst, TopLevelAst}, types::{IntegerType, Sign, Type}};
 
 pub(crate) use crate::codegen::utils::type_size;
 
@@ -104,6 +104,7 @@ fn codegen_cast_integer(codegen_context : &mut CodegenContext, val : Value, from
             write!(codegen_context.asm_buf, "\tmovzx {}, ", codegen_context.value_buf).unwrap();
             write_val.to_addressing_str(&mut codegen_context.value_buf, AsmType::Byte);
             writeln!(codegen_context.asm_buf, "{}", codegen_context.value_buf).unwrap();
+
             write_val.into()
         }
         _ => todo!(),
@@ -187,9 +188,83 @@ fn codegen_div(codegen_context : &mut CodegenContext, lhs_value : Value, rhs_val
     Value::Reg(final_res_reg)
 }
 
+fn codegen_logical_and(codegen_context : &mut CodegenContext, lhs : Value, rhs : &ExprAst) -> Result<Value, CodegenError> {
+    let output_reg = codegen_context.next_reg().unwrap();
+
+    // TODO : add comments like in if, for, while to make the labels clear
+
+    let after_label = codegen_context.next_label_str();
+    let false_label = codegen_context.next_label_str();
+
+    // TODO : add a function for cmp that doesn't need a write val for the left arg
+    let lhs_write_val = lhs.into_write_val(codegen_context);
+    emit_binary_instr(codegen_context, "cmp", &lhs_write_val, &Value::Constant(0), AsmType::Dword);  
+    writeln!(codegen_context.asm_buf, "\tje {}", false_label).unwrap();
+
+    let rhs = codegen_expr(codegen_context, rhs)?;
+    let rhs_write_val = rhs.into_write_val(codegen_context);
+    emit_binary_instr(codegen_context, "cmp", &rhs_write_val, &Value::Constant(0), AsmType::Dword);
+    writeln!(codegen_context.asm_buf, "\tje {}", false_label).unwrap();
+
+
+    emit_mov(codegen_context, &WriteVal::Reg(output_reg), Value::Constant(1), AsmType::Dword);
+    writeln!(codegen_context.asm_buf, "\tjmp {}", after_label).unwrap();
+
+    enter_label(codegen_context, &false_label);
+    emit_mov(codegen_context, &WriteVal::Reg(output_reg), Value::Constant(0), AsmType::Dword);
+
+    enter_label(codegen_context, &after_label);
+    
+    Ok(Value::Reg(output_reg))
+}
+
+fn codegen_logical_or(codegen_context : &mut CodegenContext, lhs : Value, rhs : &ExprAst) -> Result<Value, CodegenError> {
+    let output_reg = codegen_context.next_reg().unwrap();
+
+    // TODO : add comments like in if, for, while to make the labels clear
+
+    let after_label = codegen_context.next_label_str();
+    let true_label = codegen_context.next_label_str();
+    let false_label = codegen_context.next_label_str();
+
+    // TODO : add a function for cmp that doesn't need a write val for the left arg
+    let lhs_write_val = lhs.into_write_val(codegen_context);
+    emit_binary_instr(codegen_context, "cmp", &lhs_write_val, &Value::Constant(0), AsmType::Dword);  
+    writeln!(codegen_context.asm_buf, "\tjne {}", true_label).unwrap();
+
+    let rhs = codegen_expr(codegen_context, rhs)?;
+    let rhs_write_val = rhs.into_write_val(codegen_context);
+    emit_binary_instr(codegen_context, "cmp", &rhs_write_val, &Value::Constant(0), AsmType::Dword);
+    writeln!(codegen_context.asm_buf, "\tje {}", false_label).unwrap();
+
+    enter_label(codegen_context, &true_label);
+    emit_mov(codegen_context, &WriteVal::Reg(output_reg), Value::Constant(1), AsmType::Dword);
+    writeln!(codegen_context.asm_buf, "\tjmp {}", after_label).unwrap();
+
+    enter_label(codegen_context, &false_label);
+    emit_mov(codegen_context, &WriteVal::Reg(output_reg), Value::Constant(0), AsmType::Dword);
+
+    enter_label(codegen_context, &after_label);
+    
+    Ok(Value::Reg(output_reg))
+}
+
+fn codegen_logical_op(codegen_context : &mut CodegenContext, lhs : &ExprAst, op : BinaryOp, rhs : &ExprAst) -> Result<Value, CodegenError>{
+    let lhs = codegen_expr(codegen_context, lhs)?;
+    match op {
+        BinaryOp::LogicalAnd => codegen_logical_and(codegen_context, lhs, rhs),
+        BinaryOp::LogicalOr => codegen_logical_or(codegen_context, lhs, rhs),
+        _ => unreachable!(),
+    }
+}
+
 fn codegen_binop(codegen_context : &mut CodegenContext, lhs : &ExprAst, op : BinaryOp, rhs : &ExprAst, expr_type : &Type) -> Result<Value, CodegenError> {
     if op == BinaryOp::Equal {
         return codegen_assign(codegen_context, lhs, rhs, expr_type);
+    }
+
+    if matches!(op, BinaryOp::LogicalAnd | BinaryOp::LogicalOr){
+        return codegen_logical_op(codegen_context, lhs, op, rhs);
     }
 
     let mut lhs_val = codegen_expr(codegen_context, lhs)?;
@@ -227,13 +302,13 @@ fn codegen_binop(codegen_context : &mut CodegenContext, lhs : &ExprAst, op : Bin
         BinaryOp::Minus => "sub",
         BinaryOp::Mult => "imul",
         BinaryOp::Cmp | BinaryOp::NotEq | BinaryOp::Lower | BinaryOp::Upper | BinaryOp::LowerEqual | BinaryOp::UpperEqual => "cmp",
-        BinaryOp::Equal | BinaryOp::Div | BinaryOp::Rem  => unreachable!(),
+        BinaryOp::Equal | BinaryOp::Div | BinaryOp::Rem | BinaryOp::LogicalAnd | BinaryOp::LogicalOr  => unreachable!(),
     };
 
     emit_binary_instr(codegen_context, instruction, &res_write_val, &rhs_val, reg_type);
     
     // TODO : need to change the comparisons depending if signed or not (currently is signed)
-    // TODO : improve this code, so that when it is directly in a if condition, directly produce the jump
+    // TODO : improve this code, so that when it is directly in a if condition, directly produce the jump (have a codegen_cond to call in if, while, etc)
     let char_type = Type::Integer(Sign::Signed, IntegerType::Char);
     let int_type = Type::Integer(Sign::Signed, IntegerType::Int);
     match op {
@@ -465,7 +540,7 @@ fn codegen_if(codegen_context : &mut CodegenContext, condition : &ExprAst, if_bo
             writeln!(codegen_context.asm_buf, "\tjmp {}", end_label).unwrap();
             
             writeln!(codegen_context.asm_buf, "# else body {}", if_idx).unwrap();
-            writeln!(codegen_context.asm_buf, "{}:", else_label).unwrap();
+            enter_label(codegen_context, &else_label);
 
             codegen_statement(codegen_context, else_body)?;
 
@@ -474,7 +549,7 @@ fn codegen_if(codegen_context : &mut CodegenContext, condition : &ExprAst, if_bo
         None => if_false_label,
     };
     writeln!(codegen_context.asm_buf, "# after if {}", if_idx).unwrap();
-    writeln!(codegen_context.asm_buf, "{}:", end_label).unwrap();
+    enter_label(codegen_context, &end_label);
     codegen_context.unused_value(condition_val);
     Ok(())
 }
@@ -492,7 +567,7 @@ fn codegen_while(codegen_context : &mut CodegenContext, condition : &ExprAst, wh
     let while_idx = codegen_context.next_idx();
     let cond_label = codegen_context.next_label_str();
     writeln!(codegen_context.asm_buf, "# while condition {}", while_idx).unwrap();
-    writeln!(codegen_context.asm_buf, "{}:", cond_label).unwrap();
+    enter_label(codegen_context, &cond_label);
     
     let condition_val = codegen_expr(codegen_context, condition)?;
     let condition_write_val = condition_val.clone().into_write_val(codegen_context);
@@ -506,24 +581,27 @@ fn codegen_while(codegen_context : &mut CodegenContext, condition : &ExprAst, wh
     writeln!(codegen_context.asm_buf, "\tjmp {}", cond_label).unwrap();
 
     writeln!(codegen_context.asm_buf, "# end while {}", while_idx).unwrap();
-    writeln!(codegen_context.asm_buf, "{}:", end_label).unwrap();
+    enter_label(codegen_context, &end_label);
     codegen_context.unused_value(condition_val);
     Ok(())
 }
 
 fn codegen_do_while(codegen_context : &mut CodegenContext, condition : &ExprAst, while_body : &StatementAst) -> Result<(), CodegenError> {
     let do_while_idx = codegen_context.next_idx();
+
     writeln!(codegen_context.asm_buf, "# do while body {}", do_while_idx).unwrap();
     let body_label = codegen_context.next_label_str();
-    writeln!(codegen_context.asm_buf, "{}:", body_label).unwrap();
+    enter_label(codegen_context, &body_label);
     codegen_statement(codegen_context, while_body)?;
+    
     writeln!(codegen_context.asm_buf, "# do while condition {}", do_while_idx).unwrap();
     let condition_val = codegen_expr(codegen_context, condition)?;
     let condition_write_val = condition_val.clone().into_write_val(codegen_context);
+    
     emit_binary_instr(codegen_context, "test", &condition_write_val, &condition_val, AsmType::Dword);
     writeln!(codegen_context.asm_buf, "\tjne {}", body_label).unwrap();
     writeln!(codegen_context.asm_buf, "# end do while {}", do_while_idx).unwrap();
-    // TODO
+    codegen_context.unused_value(condition_val);
     Ok(())
 }
 
@@ -534,7 +612,7 @@ fn codegen_for(codegen_context : &mut CodegenContext, init : &StatementAst, cond
 
     let cond_label = codegen_context.next_label_str();
     writeln!(codegen_context.asm_buf, "# for condition {}", for_idx).unwrap();
-    writeln!(codegen_context.asm_buf, "{}:", cond_label).unwrap();
+    enter_label(codegen_context, &cond_label);
     
     let condition_val = codegen_expr(codegen_context, condition)?;
     let condition_write_val = condition_val.clone().into_write_val(codegen_context);
@@ -552,7 +630,7 @@ fn codegen_for(codegen_context : &mut CodegenContext, init : &StatementAst, cond
     writeln!(codegen_context.asm_buf, "\tjmp {}", cond_label).unwrap();
 
     writeln!(codegen_context.asm_buf, "# end for {}", for_idx).unwrap();
-    writeln!(codegen_context.asm_buf, "{}:", end_label).unwrap();
+    enter_label(codegen_context, &end_label);
     codegen_context.unused_value(change_val);
     codegen_context.unused_value(condition_val);
     Ok(())
@@ -562,7 +640,7 @@ fn codegen_label(codegen_context : &mut CodegenContext, name : &str){
     let label_idx = codegen_context.next_idx();
     let label_str = CodegenContext::label_from_idx(label_idx);
     codegen_context.goto_labels.insert(Box::from(name), label_idx);
-    writeln!(codegen_context.asm_buf, "{}:", label_str).unwrap();
+    enter_label(codegen_context, &label_str);
 }
 
 fn codegen_goto(codegen_context : &mut CodegenContext, name : &str) -> Result<(), CodegenError> {

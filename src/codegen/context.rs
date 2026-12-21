@@ -27,6 +27,7 @@ const fn init_used_regs() -> [bool; Reg::Count as usize] {
     let mut used_regs = [false; Reg::Count as usize];
     used_regs[Reg::Rbp as usize] = true;
     used_regs[Reg::Rsp as usize] = true;
+    used_regs[Reg::Rip as usize] = true;
     used_regs
 }
 

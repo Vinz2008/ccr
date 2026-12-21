@@ -62,6 +62,8 @@ pub(crate) enum BinaryOp {
     LowerEqual,
     UpperEqual,
     NotEq,
+    LogicalAnd,
+    LogicalOr,
 }
 
 impl TryFrom<Operator> for BinaryOp {
@@ -81,6 +83,8 @@ impl TryFrom<Operator> for BinaryOp {
             Operator::LowerEqual => BinaryOp::LowerEqual,
             Operator::UpperEqual => BinaryOp::UpperEqual,
             Operator::NotEq => BinaryOp::NotEq,
+            Operator::LogicalAnd => BinaryOp::LogicalAnd,
+            Operator::LogicalOr => BinaryOp::LogicalOr,
             _ => return Err(ParserError::WrongBinOp(value)),
         };
         Ok(binary_op)
@@ -414,10 +418,12 @@ fn parse_unary(context : &mut ParserContext) -> Result<ExprAst, ParserError> {
 fn get_prec(binop : BinaryOp) -> u8 {
     match binop {
         BinaryOp::Equal => 1,
-        BinaryOp::Cmp | BinaryOp::NotEq => 2,
-        BinaryOp::Lower | BinaryOp::Upper | BinaryOp::LowerEqual | BinaryOp::UpperEqual => 3,
-        BinaryOp::Plus | BinaryOp::Minus => 4,
-        BinaryOp::Mult | BinaryOp::Div | BinaryOp::Rem => 5,
+        BinaryOp::LogicalOr => 2,
+        BinaryOp::LogicalAnd => 3,
+        BinaryOp::Cmp | BinaryOp::NotEq => 4,
+        BinaryOp::Lower | BinaryOp::Upper | BinaryOp::LowerEqual | BinaryOp::UpperEqual => 5,
+        BinaryOp::Plus | BinaryOp::Minus => 6,
+        BinaryOp::Mult | BinaryOp::Div | BinaryOp::Rem => 7,
     }
 }
 
@@ -425,7 +431,9 @@ fn is_right_associative(binop : BinaryOp) -> bool {
     match binop {
         BinaryOp::Equal => true,
         BinaryOp::Plus | BinaryOp::Minus | BinaryOp::Mult | BinaryOp::Div 
-        | BinaryOp::Rem | BinaryOp::Cmp | BinaryOp::NotEq | BinaryOp::Lower | BinaryOp::Upper | BinaryOp::LowerEqual | BinaryOp::UpperEqual => false,
+        | BinaryOp::Rem | BinaryOp::Cmp | BinaryOp::NotEq | BinaryOp::Lower 
+        | BinaryOp::Upper | BinaryOp::LowerEqual | BinaryOp::UpperEqual
+        | BinaryOp::LogicalAnd | BinaryOp::LogicalOr => false,
     }
 }
 

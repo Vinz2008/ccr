@@ -33,6 +33,10 @@ fn peephole_binop(lhs : &ExprAst, op : BinaryOp, rhs : &ExprAst) -> Option<ExprA
     }
 }
 
+fn i128_to_bool(nb : i128) -> bool {
+    nb != 0
+}
+
 fn optimize_binop(binop_expr : &mut ExprAst){
     let res = match binop_expr {
         ExprAst::BinOp { lhs, op, rhs } => {
@@ -56,6 +60,8 @@ fn optimize_binop(binop_expr : &mut ExprAst){
                         BinaryOp::Upper => (nb_lhs > nb_rhs) as i128,
                         BinaryOp::LowerEqual => (nb_lhs <= nb_rhs) as i128,
                         BinaryOp::UpperEqual => (nb_lhs >= nb_rhs) as i128,
+                        BinaryOp::LogicalAnd => (i128_to_bool(nb_lhs) && i128_to_bool(nb_rhs)) as i128,
+                        BinaryOp::LogicalOr => (i128_to_bool(nb_lhs) || i128_to_bool(nb_rhs)) as i128,
                         BinaryOp::Equal => unreachable!(),
                     };
                     Some(res)
@@ -129,7 +135,7 @@ fn remove_statement(statement : &mut StatementAst){
 
 fn get_const_bool(expr : &ExprAst) -> Option<bool> {
     match expr {
-        ExprAst::Number(nb) => Some(*nb != 0),
+        ExprAst::Number(nb) => Some(i128_to_bool(*nb)),
         _ => None,
     }
 }

@@ -49,6 +49,8 @@ pub(crate) enum Operator {
     UpperEqual,
     PlusPlus, // ++
     MinusMinus, // --
+    LogicalAnd, // &&
+    LogicalOr, // ||
 }
 
 
@@ -125,7 +127,7 @@ fn lex_nb(context : &mut LexerContext) -> Result<(), LexerError> {
 }
 
 const BINOP_CHARS : &[char] = &[
-    '+', '-', '*', '/', '=', '<', '%', '.', '!'
+    '+', '-', '*', '/', '=', '<', '>', '%', '.', '!', '&', '|'
 ];
 
 const MAX_OP_LEN : usize = 3;
@@ -183,6 +185,8 @@ fn lex_op(context : &mut LexerContext) -> Result<(), LexerError> {
         "!=" => Operator::NotEq,
         "++" => Operator::PlusPlus,
         "--" => Operator::MinusMinus,
+        "&&" => Operator::LogicalAnd,
+        "||" => Operator::LogicalOr,
         "//" => {
             lex_single_line_comment(context)?;
             // context.line_nb += 1;
