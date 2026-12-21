@@ -17,13 +17,13 @@ mod messages;
 // TODO : maybe test something like compact_str ?
 // TODO : depending on the type of the errors and returns, should I box the errors ? (especially when the normal error is small for ex (), but really benchmark it to see if it changes something)
 
+// TODO : add bitwise operators
 // TODO : add continue and break
 // TODO : add switch
 // TODO : add casts
 // TODO : add structs
-// TODO : add variadics
 // TODO : add arrays
-// TODO : add bitwise operators
+// TODO : add variadics
 // TODO : add comma operators (will it create problems when parsing function args ?)
 
 fn main() -> ExitCode {
