@@ -13,6 +13,26 @@ fn expr_has_no_side_effects(e : &ExprAst) -> bool {
 
 // TODO : add peep hole optimizations (for ex, when knowing only the rhs of a division that would be 2, then do >> 2)
 
+fn peephole_binop(lhs : &ExprAst, op : BinaryOp, rhs : &ExprAst) -> Option<ExprAst> {
+    match (lhs, op, rhs){
+        (other, BinaryOp::Plus, ExprAst::Number(0)) 
+        | (ExprAst::Number(0), BinaryOp::Plus, other)
+        | (other, BinaryOp::Minus, ExprAst::Number(0))
+        | (ExprAst::Number(0), BinaryOp::Minus, other) => Some(other.clone()),
+        
+        (_, BinaryOp::Mult, ExprAst::Number(0))
+        |  (ExprAst::Number(0), BinaryOp::Mult, _) => Some(ExprAst::Number(0)),
+
+        (other, BinaryOp::Mult, ExprAst::Number(1))
+        |  (ExprAst::Number(1), BinaryOp::Mult, other) => Some(other.clone()),
+
+        (lhs, BinaryOp::Div, ExprAst::Number(1)) => Some(lhs.clone()),
+        
+        (_, BinaryOp::Rem, ExprAst::Number(1)) => Some(ExprAst::Number(0)),
+        _ => None
+    }
+}
+
 fn optimize_binop(binop_expr : &mut ExprAst){
     let res = match binop_expr {
         ExprAst::BinOp { lhs, op, rhs } => {
@@ -40,7 +60,12 @@ fn optimize_binop(binop_expr : &mut ExprAst){
                     };
                     Some(res)
                 },
-                _ => None,
+                _ => {
+                    if let Some(expr) = peephole_binop(lhs, op, rhs) {
+                        *binop_expr = expr;
+                    }
+                    None
+                },
             }
         }
         _ => unreachable!(),
