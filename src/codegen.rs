@@ -113,7 +113,7 @@ fn codegen_assign(codegen_context : &mut CodegenContext, lhs : &ExprAst, rhs : &
 }
 
 
-// TODO : need to add implicit casts to a lot of places (when assigning vars, in the args of functions, etc)
+// TODO : need to add implicit casts to a lot of places (when assigning vars, in the args of functions, binops etc)
 
 // TODO : need to add the type conversions (for ex when adding a constant that has been put in a 64 bit reg and a 32 bit add with a var)
 
@@ -330,6 +330,8 @@ fn codegen_binop(codegen_context : &mut CodegenContext, lhs : &ExprAst, op : Bin
         return codegen_logical_op(codegen_context, lhs, op, rhs);
     }
 
+    let lhs_type = lhs.get_type(&codegen_context.vars);
+    let rhs_type = rhs.get_type(&codegen_context.vars);
     let mut lhs_val = codegen_expr(codegen_context, lhs)?;
     let mut rhs_val = codegen_expr(codegen_context, rhs)?;
     match (&lhs_val, &rhs_val){
@@ -348,8 +350,22 @@ fn codegen_binop(codegen_context : &mut CodegenContext, lhs : &ExprAst, op : Bin
     // TODO : if types smaller than int (short or char), add a cast on the value to make them bigger (with movsx or movzx depending of signed or not)
 
     let reg_type = asm_type_from_type(expr_type);
+    if matches!(reg_type, AsmType::Single | AsmType::Double) {
+        match (lhs_type, &mut lhs_val, rhs_type, &mut rhs_val) {
+            (Type::Float(FloatKind::Float), float_val, Type::Float(FloatKind::Double), _)
+            | (Type::Float(FloatKind::Double), _, Type::Float(FloatKind::Float), float_val) => {
+                *float_val = codegen_cast(codegen_context, float_val.clone(), &Type::Float(FloatKind::Float), &Type::Float(FloatKind::Double))
+            },
+            (lhs_type, _, rhs_type, _) if lhs_type == rhs_type => {},
+            _ => unreachable!(),
+        }
+    }
 
     if op == BinaryOp::Div || op == BinaryOp::Rem {
+        // TODO : division float
+        if matches!(reg_type, AsmType::Single | AsmType::Double) {
+            todo!()
+        }
         let (sign, _) = expr_type.as_integer_type().expect("expected an integer type"); // TODO : better error handling
         let (res_reg, other_reg) = match op {
             BinaryOp::Div => (IntReg::Rax, IntReg::Rdx),
@@ -359,13 +375,29 @@ fn codegen_binop(codegen_context : &mut CodegenContext, lhs : &ExprAst, op : Bin
         return Ok(codegen_div(codegen_context, lhs_val, rhs_val, reg_type, sign, res_reg, other_reg));
     }
 
+    // TODO : binops float
     let mut res_write_val = lhs_val.into_write_val(codegen_context);
-    let instruction = match op {
-        BinaryOp::Plus => "add",
-        BinaryOp::Minus => "sub",
-        BinaryOp::Mult => "imul",
-        BinaryOp::Cmp | BinaryOp::NotEq | BinaryOp::Lower | BinaryOp::Upper | BinaryOp::LowerEqual | BinaryOp::UpperEqual => "cmp",
-        BinaryOp::Equal | BinaryOp::Div | BinaryOp::Rem | BinaryOp::LogicalAnd | BinaryOp::LogicalOr  => unreachable!(),
+    let instruction = match (op, reg_type) {
+        (BinaryOp::Plus, AsmType::Single) => "addss",
+        (BinaryOp::Plus, AsmType::Double) => "addsd",
+        (BinaryOp::Plus, _) => "add",
+        (BinaryOp::Minus, AsmType::Single) => "subss",
+        (BinaryOp::Minus, AsmType::Double) => "subsd",
+        (BinaryOp::Minus, _) => "sub",
+        (BinaryOp::Mult, AsmType::Single) => "mulss",
+        (BinaryOp::Mult, AsmType::Double) => "mulsd",
+        (BinaryOp::Mult, _) => {
+            let sign = match expr_type {
+                Type::Integer(sign, _) => *sign,
+                _ => unreachable!(),
+            };
+            match sign {
+                Sign::Signed => "imul",
+                Sign::Unsigned => "mul",
+            }
+        },
+        (BinaryOp::Cmp | BinaryOp::NotEq | BinaryOp::Lower | BinaryOp::Upper | BinaryOp::LowerEqual | BinaryOp::UpperEqual, _) => "cmp",
+        (BinaryOp::Equal | BinaryOp::Div | BinaryOp::Rem | BinaryOp::LogicalAnd | BinaryOp::LogicalOr, _) => unreachable!(),
     };
 
     emit_binary_instr(codegen_context, instruction, &res_write_val, &rhs_val, reg_type);
@@ -403,6 +435,26 @@ fn codegen_binop(codegen_context : &mut CodegenContext, lhs : &ExprAst, op : Bin
     Ok(res_write_val.into())
 }
 
+fn codegen_neg_float(codegen_context : &mut CodegenContext, val : Value, reg_type : AsmType) -> Value {
+    let mask_reg = codegen_context.next_float_reg().unwrap();
+    let (instruction, mask_name) = match reg_type {
+        AsmType::Single => {
+            codegen_context.need_neg_mask_float = true;
+            ("xorps", CodegenContext::NEG_MASK_FLOAT_NAME)
+        },
+        AsmType::Double => {
+            codegen_context.need_neg_mask_double = true;
+            ("xorpd", CodegenContext::NEG_MASK_DOUBLE_NAME)
+        },
+        _ => unreachable!()
+    };
+    let mask_mem = MemAddr::Offset { reg: IntReg::Rip, off: Offset::Label(Box::from(mask_name)) };
+    emit_mov(codegen_context, &WriteVal::FloatReg(mask_reg), Value::Mem(mask_mem), reg_type);
+    let val_write_val = val.into_write_val(codegen_context);
+    emit_binary_instr(codegen_context, instruction, &val_write_val, &Value::FloatReg(mask_reg), reg_type);
+    val_write_val.into()
+}
+
 fn codegen_infix(codegen_context : &mut CodegenContext, op : Operator, val : &ExprAst, expr_type : &Type) -> Result<Value, CodegenError> {
     match (op, val){
         (Operator::Minus, &ExprAst::Number(nb)) => {
@@ -418,7 +470,11 @@ fn codegen_infix(codegen_context : &mut CodegenContext, op : Operator, val : &Ex
 
     match op {
         Operator::Minus => {
-            emit_single_op_instr(codegen_context, "neg", &val, reg_type);
+            let instruction = match reg_type {
+                AsmType::Single | AsmType::Double => return Ok(codegen_neg_float(codegen_context, val, reg_type)),
+                _ => "neg",
+            };
+            emit_single_op_instr(codegen_context, instruction, &val, reg_type);
         }
         _ => unreachable!(), 
     }

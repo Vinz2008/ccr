@@ -78,6 +78,9 @@ pub(crate) struct CodegenContext {
     pub strs_to_emit : Vec<Box<str>>, // TODO : deduplicate the strings ? (but need to keep the order for the indexes, so either use a ordered hash map, or use a hash map with also the vec)
     pub floats_to_emit : Vec<f64>,
     pub goto_labels : FxHashMap<Box<str>, u32>,
+
+    pub need_neg_mask_double : bool,
+    pub need_neg_mask_float : bool,
 }
 
 const fn init_used_regs() -> UsedRegs {
@@ -115,6 +118,8 @@ impl CodegenContext {
             goto_labels: FxHashMap::default(),
             float_idx: 0,
             floats_to_emit: Vec::new(),
+            need_neg_mask_float: false,
+            need_neg_mask_double: false,
         }
     }
 
@@ -256,6 +261,9 @@ impl CodegenContext {
         self.scopes.last_mut().unwrap()
     }
 
+    pub(crate) const NEG_MASK_FLOAT_NAME : &str = ".Lneg_mask_float";
+    pub(crate) const NEG_MASK_DOUBLE_NAME : &str = ".Lneg_mask_double";
+
     pub(crate) fn finish(&mut self){
         if !self.strs_to_emit.is_empty() {
             writeln!(self.asm_buf, ".section .rodata").unwrap();
@@ -264,10 +272,33 @@ impl CodegenContext {
                 writeln!(self.asm_buf, "\t.asciz \"{}\"", str).unwrap();
             }
         }
+
+        // TODO : deduplicate these (need to check it when adding it to the vec)
         if !self.floats_to_emit.is_empty(){
+            writeln!(self.asm_buf, ".section .rodata").unwrap();
             for (idx, &float) in self.floats_to_emit.iter().enumerate(){
                 writeln!(self.asm_buf, ".Ldouble{}:", idx).unwrap();
                 writeln!(self.asm_buf, "\t.double {}", float).unwrap();
+            }
+        }
+
+        if self.need_neg_mask_float || self.need_neg_mask_double {
+            writeln!(self.asm_buf, ".section .rodata").unwrap();
+            writeln!(self.asm_buf, ".align 16").unwrap();
+            if self.need_neg_mask_float {
+                writeln!(self.asm_buf, "{}:", CodegenContext::NEG_MASK_FLOAT_NAME).unwrap();
+                let numbers = [-2147483648, 0, 0, 0];
+                for nb in numbers {
+                    writeln!(self.asm_buf, "\t.long {}", nb).unwrap();
+                }
+            }
+
+            if self.need_neg_mask_double {
+                writeln!(self.asm_buf, "{}:", CodegenContext::NEG_MASK_DOUBLE_NAME).unwrap();
+                let numbers = [0, -2147483648, 0, 0];
+                for nb in numbers {
+                    writeln!(self.asm_buf, "\t.long {}", nb).unwrap();
+                }
             }
         }
     }
