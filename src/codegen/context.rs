@@ -3,15 +3,69 @@ use std::{collections::hash_map::Entry, fmt::Write as _};
 use arrayvec::ArrayString;
 use rustc_hash::FxHashMap;
 
-use crate::{codegen::{CodegenError, Scope, Var, asm_buf::AsmBuf, regs::Reg, values::Value}, types::{IntegerType, Sign, Type}};
+use crate::{codegen::{CodegenError, Scope, Var, asm_buf::AsmBuf, regs::{FloatReg, IntReg}, values::Value}, types::{IntegerType, Sign, Type}};
+
+pub(crate) struct UsedRegs {
+    pub used_int_regs : [bool; IntReg::Count as usize],
+    pub used_float_regs : [bool; FloatReg::Count as usize],
+}
+
+// TODO : why just not merge those, because there is already Scopes to remove the local ones (then no need for a Vars struct, can go to one FxHashMap again)
+pub(crate) struct Vars {
+    pub local_vars : FxHashMap<Box<str>, Var>,
+    pub global_vars : FxHashMap<Box<str>, Var>,
+}
+
+impl Vars {
+    fn new() -> Vars {
+        Vars { 
+            local_vars: FxHashMap::default(), 
+            global_vars: FxHashMap::default(),
+        }
+    }
+}
+
+impl Vars {
+    fn add_local_var(&mut self, name : Box<str>, var : Var) -> Result<Box<str>, CodegenError> {
+        let name = match self.local_vars.entry(name){
+            Entry::Vacant(entry) => {
+                let name = entry.key().clone();
+                entry.insert(var);
+                name
+            }
+            Entry::Occupied(entry) => return Err(CodegenError::VarAlreadyExists(entry.key().clone())),
+        };
+        Ok(name)
+    }
+
+    fn add_global_var(&mut self, name : Box<str>, var : Var) -> Result<(), CodegenError> {
+        match self.global_vars.entry(name){
+            Entry::Vacant(entry) => entry.insert(var),
+            Entry::Occupied(entry) => return Err(CodegenError::VarAlreadyExists(entry.key().clone())),
+        };
+        Ok(())
+    }
+
+    pub(crate) fn get_var(&self, var_name : &str) -> Result<&Var, CodegenError> {
+        if let Some(var) = self.local_vars.get(var_name) {
+            return Ok(var);
+        }
+        if let Some(var) = self.global_vars.get(var_name) {
+            return Ok(var);
+        }
+        Err(CodegenError::VarNotFound(Box::from(var_name)))
+    }
+}
 
 pub(crate) struct CodegenContext {
     pub asm_buf : AsmBuf,
     pub value_buf : String,
-    pub used_regs : [bool; Reg::Count as usize], // TODO : better reg allocation
-    pub this_fun_used_regs : [bool; Reg::Count as usize],
-    pub local_vars : FxHashMap<Box<str>, Var>,
-    pub global_vars : FxHashMap<Box<str>, Var>,
+    /*pub used_regs : [bool; Reg::Count as usize], // TODO : better reg allocation
+    pub this_fun_used_regs : [bool; Reg::Count as usize],*/
+    pub used_regs : UsedRegs,
+    pub this_fun_used_regs : UsedRegs,
+    pub vars : Vars,
+
     current_stack_offset : u32,
     max_stack_offset : u32,
     pub current_fun_name : Option<Box<str>>,
@@ -19,16 +73,23 @@ pub(crate) struct CodegenContext {
     next_idx : u32,
     scopes : Vec<Scope>,
     str_idx : u32,
+    float_idx : u32,
     pub strs_to_emit : Vec<Box<str>>, // TODO : deduplicate the strings ? (but need to keep the order for the indexes, so either use a ordered hash map, or use a hash map with also the vec)
+    pub floats_to_emit : Vec<f64>,
     pub goto_labels : FxHashMap<Box<str>, u32>,
 }
 
-const fn init_used_regs() -> [bool; Reg::Count as usize] {
-    let mut used_regs = [false; Reg::Count as usize];
-    used_regs[Reg::Rbp as usize] = true;
-    used_regs[Reg::Rsp as usize] = true;
-    used_regs[Reg::Rip as usize] = true;
-    used_regs
+const fn init_used_regs() -> UsedRegs {
+    let mut used_int_regs = [false; IntReg::Count as usize];
+    used_int_regs[IntReg::Rbp as usize] = true;
+    used_int_regs[IntReg::Rsp as usize] = true;
+    used_int_regs[IntReg::Rip as usize] = true;
+
+    let used_float_regs = [false; FloatReg::Count as usize];
+    UsedRegs { 
+        used_int_regs, 
+        used_float_regs
+    }
 }
 
 const LABEL_PREFIX : &str = ".LBB";
@@ -41,8 +102,7 @@ impl CodegenContext {
             value_buf : String::with_capacity(3),
             used_regs: init_used_regs(),
             this_fun_used_regs: init_used_regs(),
-            local_vars: FxHashMap::default(),
-            global_vars: FxHashMap::default(),
+            vars: Vars::new(),
             scopes: Vec::new(),
             current_stack_offset : 0,
             max_stack_offset: 0,
@@ -52,21 +112,41 @@ impl CodegenContext {
             strs_to_emit: Vec::new(),
             str_idx: 0,
             goto_labels: FxHashMap::default(),
+            float_idx: 0,
+            floats_to_emit: Vec::new(),
         }
     }
 
-    pub(crate) fn mark_reg_as_used(&mut self, reg : Reg){
-        self.used_regs[reg as usize] = true;
-        self.this_fun_used_regs[reg as usize] = true;
+    pub(crate) fn mark_int_reg_as_used(&mut self, reg : IntReg){
+        self.used_regs.used_int_regs[reg as usize] = true;
+        self.this_fun_used_regs.used_int_regs[reg as usize] = true;
     }
 
-    pub(crate) fn next_reg(&mut self) -> Option<Reg> {
-        for i in 0..(Reg::Count as u8) {
-            if !self.used_regs[i as usize] {
+    pub(crate) fn mark_float_reg_as_used(&mut self, reg : FloatReg){
+        self.used_regs.used_float_regs[reg as usize] = true;
+        self.this_fun_used_regs.used_float_regs[reg as usize] = true;
+    }
+
+    pub(crate) fn next_int_reg(&mut self) -> Option<IntReg> {
+        for i in 0..(IntReg::Count as u8) {
+            if !self.used_regs.used_int_regs[i as usize] {
                 let reg = unsafe {
-                    std::mem::transmute::<u8, Reg>(i)
+                    std::mem::transmute::<u8, IntReg>(i)
                 };
-                self.mark_reg_as_used(reg);
+                self.mark_int_reg_as_used(reg);
+                return Some(reg);
+            }
+        }
+        None
+    }
+
+    pub(crate) fn next_float_reg(&mut self) -> Option<FloatReg> {
+        for i in 0..(FloatReg::Count as u8) {
+            if !self.used_regs.used_float_regs[i as usize] {
+                let reg = unsafe {
+                    std::mem::transmute::<u8, FloatReg>(i)
+                };
+                self.mark_float_reg_as_used(reg);
                 return Some(reg);
             }
         }
@@ -85,6 +165,12 @@ impl CodegenContext {
         next
     }
 
+    pub(crate) fn next_float_idx(&mut self) -> u32 {
+        let next = self.float_idx;
+        self.float_idx += 1;
+        next
+    }
+
     pub(crate) fn label_from_idx(label_idx : u32) -> ArrayString<LABEL_MAX_SIZE> {
         let mut label_str = ArrayString::<LABEL_MAX_SIZE>::new();
         write!(&mut label_str, "{}{}", LABEL_PREFIX, label_idx).unwrap();
@@ -97,12 +183,17 @@ impl CodegenContext {
     }
 
     pub(crate) fn unused_value(&mut self, val : Value){
-        let reg = match val {
-            Value::Reg(reg) => reg,
-            _ => return,
-        };
-        let reg_idx = reg as usize;
-        self.used_regs[reg_idx] = false;
+        match val {
+            Value::IntReg(reg) => {
+                let reg_idx = reg as usize;
+                self.used_regs.used_int_regs[reg_idx] = false;
+            },
+            Value::FloatReg(reg) => {
+                let reg_idx = reg as usize;
+                self.used_regs.used_float_regs[reg_idx] = false;
+            }
+            _ => {},
+        }
     }
 
     // TODO : align the stack offset to the alignement of the type
@@ -120,34 +211,17 @@ impl CodegenContext {
     }
 
     pub(crate) fn add_local_var(&mut self, name : Box<str>, var : Var) -> Result<(), CodegenError> {
-        let name = match self.local_vars.entry(name){
-            Entry::Vacant(entry) => {
-                let name = entry.key().clone();
-                entry.insert(var);
-                name
-            }
-            Entry::Occupied(entry) => return Err(CodegenError::VarAlreadyExists(entry.key().clone())),
-        };
+        let name = self.vars.add_local_var(name, var)?;
         self.last_scope().vars.insert(name);
         Ok(())
     }
 
     pub(crate) fn add_global_var(&mut self, name : Box<str>, var : Var) -> Result<(), CodegenError> {
-        match self.global_vars.entry(name){
-            Entry::Vacant(entry) => entry.insert(var),
-            Entry::Occupied(entry) => return Err(CodegenError::VarAlreadyExists(entry.key().clone())),
-        };
-        Ok(())
+        self.vars.add_global_var(name, var)
     }
 
     pub(crate) fn get_var(&self, var_name : &str) -> Result<&Var, CodegenError> {
-        if let Some(var) = self.local_vars.get(var_name) {
-            return Ok(var);
-        }
-        if let Some(var) = self.global_vars.get(var_name) {
-            return Ok(var);
-        }
-        Err(CodegenError::VarNotFound(Box::from(var_name)))
+        self.vars.get_var(var_name)
     }
 
     pub(crate) fn start_scope(&mut self){
@@ -157,7 +231,7 @@ impl CodegenContext {
     pub(crate) fn end_scope(&mut self){
         let removed_scope = self.scopes.pop().expect("missing scope");
         for var in removed_scope.vars {
-            self.local_vars.remove(&var).unwrap();
+            self.vars.local_vars.remove(&var).unwrap();
         }
         self.current_stack_offset = removed_scope.old_stack_off;
     }
@@ -187,6 +261,12 @@ impl CodegenContext {
             for (idx, str) in self.strs_to_emit.iter().enumerate() {
                 writeln!(self.asm_buf, ".Lstr{}:", idx).unwrap();
                 writeln!(self.asm_buf, "\t.asciz \"{}\"", str).unwrap();
+            }
+        }
+        if !self.floats_to_emit.is_empty(){
+            for (idx, &float) in self.floats_to_emit.iter().enumerate(){
+                writeln!(self.asm_buf, ".Ldouble{}:", idx).unwrap();
+                writeln!(self.asm_buf, "\t.double {}", float).unwrap();
             }
         }
     }

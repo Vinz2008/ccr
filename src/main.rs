@@ -13,6 +13,7 @@ mod assembler;
 mod linker;
 mod messages;
 
+// TODO : intern strings (benchmark performance)
 // TODO : use a arena allocator (https://crates.io/crates/bumpalo or https://crates.io/crates/blink-alloc)
 // TODO : maybe test something like compact_str ?
 // TODO : depending on the type of the errors and returns, should I box the errors ? (especially when the normal error is small for ex (), but really benchmark it to see if it changes something)

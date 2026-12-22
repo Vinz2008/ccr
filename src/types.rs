@@ -1,6 +1,4 @@
-use rustc_hash::FxHashMap;
-
-use crate::{codegen::{Var, type_size}, parser::{BinaryOp, ExprAst}};
+use crate::{codegen::{Vars, type_size}, parser::{BinaryOp, ExprAst}};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct FunctionType {
@@ -68,10 +66,10 @@ fn guess_lit_nb_type(nb : i128) -> Type {
     }
 }
 
-fn get_binop_type(lhs : &ExprAst, binop : BinaryOp, rhs : &ExprAst, vars : &FxHashMap<Box<str>, Var>) -> Type {
+fn get_binop_type(lhs : &ExprAst, binop : BinaryOp, rhs : &ExprAst, vars : &Vars) -> Type {
     match binop {
         BinaryOp::Cmp => Type::Integer(Sign::Signed, IntegerType::Int),
-        BinaryOp::Equal => rhs.get_type(vars),
+        BinaryOp::Equal => lhs.get_type(vars),
         _ => {
             let lhs_type = lhs.get_type(vars);
             let rhs_type = rhs.get_type(vars);
@@ -93,27 +91,28 @@ fn get_binop_type(lhs : &ExprAst, binop : BinaryOp, rhs : &ExprAst, vars : &FxHa
     }
 }
 
-fn get_infix_type(val : &ExprAst, vars : &FxHashMap<Box<str>, Var>) -> Type {
+fn get_infix_type(val : &ExprAst, vars : &Vars) -> Type {
     val.get_type(vars)
 }
 
-fn get_postfix_type(val : &ExprAst, vars : &FxHashMap<Box<str>, Var>) -> Type {
+fn get_postfix_type(val : &ExprAst, vars : &Vars) -> Type {
     val.get_type(vars)
 }
 
-fn get_function_call_type(fun : &ExprAst, vars : &FxHashMap<Box<str>, Var>) -> Type {
+fn get_function_call_type(fun : &ExprAst, vars : &Vars) -> Type {
     fun.get_type(vars).into_function_type().unwrap().ret_type
 }
 
 impl ExprAst {
-    pub(crate) fn get_type(&self, vars : &FxHashMap<Box<str>, Var>) -> Type {
+    // TODO : use the whole context for vars ? (because also global vars)
+    pub(crate) fn get_type(&self, vars : &Vars) -> Type {
         // TODO : need special handling here for the unary expr - and a static number (if found u32 and then need -, then it becomes a i64 ? check this)
         match self {
             ExprAst::Number(nb) => guess_lit_nb_type(*nb),
             ExprAst::Float(_) => Type::Float(FloatKind::Double),
             ExprAst::Char(_) => Type::Integer(Sign::Signed, IntegerType::Int),
             ExprAst::Sizeof(_) => Type::Integer(Sign::Unsigned, IntegerType::Long),
-            ExprAst::VarUse(ident) => vars.get(ident.as_ref()).or_else(|| panic!("var not found : {}", ident)).unwrap().var_type.clone(), // TODO : better error handling (with a TypeError ?)
+            ExprAst::VarUse(ident) => vars.get_var(ident).ok().or_else(|| panic!("var not found : {}", ident)).unwrap().var_type.clone(), // TODO : better error handling (with a TypeError ?)
             ExprAst::BinOp { lhs, op, rhs } => get_binop_type(lhs.as_ref(), *op, rhs.as_ref(), vars),
             ExprAst::InfixOp { op: _, val } => get_infix_type(val.as_ref(), vars),
             ExprAst::PostfixOp { val, op: _ } => get_postfix_type(val.as_ref(), vars),

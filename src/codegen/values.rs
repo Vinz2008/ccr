@@ -1,4 +1,4 @@
-use crate::codegen::{AsmType, context::CodegenContext, emit_mov, regs::Reg};
+use crate::codegen::{AsmType, context::CodegenContext, emit_mov, regs::{FloatReg, IntReg}};
 use std::fmt::Write as _;
 
 #[derive(Debug, Clone, PartialEq)]
@@ -29,7 +29,7 @@ impl Offset {
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) enum MemAddr {
     Offset {
-        reg : Reg,
+        reg : IntReg,
         off : Offset,
     }
 }
@@ -39,8 +39,8 @@ impl MemAddr {
         let prefix = match reg_type {
             AsmType::Byte => "byte ptr",
             AsmType::Word => "word ptr",
-            AsmType::Dword => "dword ptr",
-            AsmType::Qword => "qword ptr",
+            AsmType::Dword | AsmType::Single => "dword ptr",
+            AsmType::Qword | AsmType::Double => "qword ptr",
         };
         s.push_str(prefix);
         s.push(' ');
@@ -54,9 +54,12 @@ impl MemAddr {
     }
 }
 
+// TODO : do I need also the AsmType in the case of the regs (to differentiate returning a byte or a long from a codegen fun ?)
+
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) enum WriteVal {
-    Reg(Reg),
+    IntReg(IntReg),
+    FloatReg(FloatReg),
     Mem(MemAddr),
 }
 
@@ -64,7 +67,8 @@ impl WriteVal {
     pub(crate) fn to_addressing_str(&self, s : &mut String, reg_type : AsmType){
         s.clear();
         match self {
-            WriteVal::Reg(reg) => s.push_str(reg.to_addressing_str(reg_type)),
+            WriteVal::IntReg(reg) => s.push_str(reg.to_addressing_str(reg_type)),
+            WriteVal::FloatReg(reg) => s.push_str(reg.to_addressing_str()),
             WriteVal::Mem(mem_addr) => mem_addr.to_addressing_str(s, reg_type),
         }
     }
@@ -72,7 +76,8 @@ impl WriteVal {
 
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) enum Value {
-    Reg(Reg),
+    IntReg(IntReg),
+    FloatReg(FloatReg),
     Mem(MemAddr),
     Constant(i64),
 }
@@ -82,24 +87,27 @@ impl Value {
         s.clear();
         match self {
             Value::Constant(nb) => write!(s, "{}", nb).unwrap(),
-            Value::Reg(reg) => WriteVal::Reg(*reg).to_addressing_str(s, reg_type),
+            Value::IntReg(reg) => WriteVal::IntReg(*reg).to_addressing_str(s, reg_type),
+            Value::FloatReg(reg) => WriteVal::FloatReg(*reg).to_addressing_str(s, reg_type),
             Value::Mem(mem) => WriteVal::Mem(mem.clone()).to_addressing_str(s, reg_type),
         }
     }
 
     fn from_write_val(write_val : WriteVal) -> Value {
         match write_val {
-            WriteVal::Reg(reg) => Value::Reg(reg),
+            WriteVal::IntReg(reg) => Value::IntReg(reg),
+            WriteVal::FloatReg(reg) => Value::FloatReg(reg),
             WriteVal::Mem(mem_addr) => Value::Mem(mem_addr),
         }
     }
 
-    pub(crate) fn into_reg(self, codegen_context : &mut CodegenContext) -> Option<Reg> {
+    pub(crate) fn into_int_reg(self, codegen_context : &mut CodegenContext) -> Option<IntReg> {
         let reg = match self {
-            Value::Reg(reg) => reg,
+            Value::IntReg(reg) => reg,
+            Value::FloatReg(_) => return None, // TODO : what should it do ?
             Value::Mem(_) | Value::Constant(_) => {
-                let reg = codegen_context.next_reg()?;
-                let write_val = WriteVal::Reg(reg);
+                let reg = codegen_context.next_int_reg()?;
+                let write_val = WriteVal::IntReg(reg);
                 emit_mov(codegen_context, &write_val, self, AsmType::Qword); // TODO : change the movtype ?
                 reg
             }
@@ -109,18 +117,20 @@ impl Value {
 
     pub(crate) fn into_write_val(self, codegen_context : &mut CodegenContext) -> WriteVal {
         match self {
-            Value::Reg(reg) => WriteVal::Reg(reg),
+            Value::IntReg(reg) => WriteVal::IntReg(reg),
+            Value::FloatReg(reg) => WriteVal::FloatReg(reg),
             Value::Mem(mem) => WriteVal::Mem(mem),
             Value::Constant(_) => {
                 // TODO : spill to memory if no reg left
-                WriteVal::Reg(self.into_reg(codegen_context).unwrap())
+                WriteVal::IntReg(self.into_int_reg(codegen_context).unwrap())
             }
         }
     }
 
     pub(crate) fn as_write_val(self) -> Option<WriteVal> {
         let write_val = match self {
-            Value::Reg(reg) => WriteVal::Reg(reg),
+            Value::IntReg(reg) => WriteVal::IntReg(reg),
+            Value::FloatReg(reg) => WriteVal::FloatReg(reg),
             Value::Mem(mem) => WriteVal::Mem(mem),
             Value::Constant(_) => return None,
         };

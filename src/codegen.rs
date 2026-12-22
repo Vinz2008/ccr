@@ -2,9 +2,9 @@ use std::{fmt::Write as _, fs::File, io::Write as _, mem, path::Path};
 
 use rustc_hash::FxHashSet;
 
-use crate::{codegen::{context::CodegenContext, function::{codegen_func_proto, codegen_function, codegen_function_call}, regs::Reg, utils::{AsmType, asm_type_from_type, emit_binary_instr, emit_mov, emit_single_op_instr, mem_addr_from_stack_off, enter_label}, values::{MemAddr, Offset, Value, WriteVal}}, lexer::Operator, optimizer::optimize_expr, parser::{BinaryOp, ExprAst, PostfixOp, SizeofArg, StatementAst, TopLevelAst}, types::{IntegerType, Sign, Type}};
+use crate::{codegen::{context::CodegenContext, function::{codegen_func_proto, codegen_function, codegen_function_call}, regs::IntReg, utils::{AsmType, asm_type_from_type, emit_binary_instr, emit_mov, emit_single_op_instr, enter_label, mem_addr_from_stack_off}, values::{MemAddr, Offset, Value, WriteVal}}, lexer::Operator, optimizer::optimize_expr, parser::{BinaryOp, ExprAst, PostfixOp, SizeofArg, StatementAst, TopLevelAst}, types::{FloatKind, IntegerType, Sign, Type}};
 
-pub(crate) use crate::codegen::utils::type_size;
+pub(crate) use crate::codegen::{utils::type_size, context::Vars};
 
 // TODO : add a flag to add comments like "# start of codegen [AST NODE] [INFOS]"
 
@@ -22,12 +22,14 @@ pub(crate) enum CodegenError {
     VarAlreadyExists(Box<str>),
 }
 
+#[derive(Clone, Copy)]
 enum VarStorage {
     StackOff(u32),
     GlobalVar,
     Function,
 }
 
+#[derive(Clone)]
 pub(crate) struct Var {
     pub var_type: Type,
     storage : VarStorage
@@ -53,10 +55,21 @@ fn codegen_number(nb : i128) -> Value {
     Value::Constant(nb)
 }
 
-fn codegen_float_number(f : f64) -> Value {
+fn generate_float_const(codegen_context : &mut CodegenContext, f : f64) -> String {
     // TODO : need to generate a .rodata for the number to then load it
+    let float_idx = codegen_context.next_float_idx();
+    let float_label = format!(".Ldouble{}", float_idx);
+    codegen_context.floats_to_emit.push(f);
+    float_label
+}
+
+fn codegen_float_number(codegen_context : &mut CodegenContext, f : f64) -> Value {
     // TODO : have an optimization for 0 with xorpd
-    todo!()
+    let float_label = generate_float_const(codegen_context, f);
+    let new_reg = codegen_context.next_float_reg().unwrap();
+    let float_mem = MemAddr::Offset { reg: IntReg::Rip, off: Offset::Label(float_label.into_boxed_str()) };
+    emit_mov(codegen_context, &WriteVal::FloatReg(new_reg), Value::Mem(float_mem), AsmType::Double);
+    Value::FloatReg(new_reg)
 }
 
 fn char_to_u8(c : char) -> u8 {
@@ -74,13 +87,13 @@ fn get_var_mem_addr(var_name : &str, var : &Var) -> MemAddr {
     match var.storage {
         VarStorage::StackOff(stack_off) => mem_addr_from_stack_off(stack_off),
         VarStorage::GlobalVar => {
-            MemAddr::Offset { reg: Reg::Rip, off: Offset::Label(Box::from(var_name)) }
+            MemAddr::Offset { reg: IntReg::Rip, off: Offset::Label(Box::from(var_name)) }
         }, // TODO
         VarStorage::Function => panic!(), // TODO : better error handling ?
     }
 }
 
-fn codegen_assign(codegen_context : &mut CodegenContext, lhs : &ExprAst, rhs : &ExprAst, assign_type : &Type) -> Result<Value, CodegenError> {
+fn codegen_assign(codegen_context : &mut CodegenContext, lhs : &ExprAst, rhs : &ExprAst, lvalue_type : &Type) -> Result<Value, CodegenError> {
     // TODO : instead of this, just use a function that will be used for & to get the addr of an expr ?
     let mem_addr = match lhs {
         ExprAst::VarUse(var_ident) => {
@@ -89,67 +102,110 @@ fn codegen_assign(codegen_context : &mut CodegenContext, lhs : &ExprAst, rhs : &
         },
         _ => panic!("lvalue not implemented : {:?}", lhs),
     };
-    let rhs = codegen_expr(codegen_context, rhs)?;
+    let rhs_type = rhs.get_type(&codegen_context.vars);
+    let mut rhs = codegen_expr(codegen_context, rhs)?;
+    rhs = codegen_cast(codegen_context, rhs, &rhs_type, lvalue_type);
 
-    let asm_type = asm_type_from_type(assign_type);
+    let asm_type = asm_type_from_type(lvalue_type);
     emit_mov(codegen_context, &WriteVal::Mem(mem_addr), rhs.clone(), asm_type);
 
     Ok(rhs)
 }
 
+
+// TODO : need to add implicit casts to a lot of places (when assigning vars, in the args of functions, etc)
+
 // TODO : need to add the type conversions (for ex when adding a constant that has been put in a 64 bit reg and a 32 bit add with a var)
 
-// TODO : make it more general
+// TODO : make it more general and move it to another file
 
-fn codegen_cast_integer(codegen_context : &mut CodegenContext, val : Value, from_sign : Sign, from : &IntegerType, to_sign : Sign, to : &IntegerType) -> Value {
-    // TODO : handle the sign
-    match (from, to) {
-        (IntegerType::Char, IntegerType::Int) => {
+// TODO : use emit_binary_instr instead for these ?
+
+
+fn codegen_cast_int_to_int(codegen_context : &mut CodegenContext, val : Value, from_sign : Sign, from : IntegerType, to_sign : Sign, to : IntegerType) -> Value {
+    // TODO : handle the sign (need to change the instruction depending on it)
+    let from_type = Type::Integer(from_sign, from);
+    let from_size = type_size(&from_type);
+    let to_type = Type::Integer(to_sign, to);
+    let to_size = type_size(&to_type);
+    if to_size <= from_size {
+        return val;
+    }
+    let instruction = match (from_size, to_size, from_sign){
+        (4, 8, Sign::Signed) => "movsxd", // signed int -> signed/unsigned long
+        (4, 8, Sign::Unsigned) => "mov", // unsigned int -> signed/unsigned long
+        (_, _, Sign::Signed) => "movsx",
+        (_, _, Sign::Unsigned) => "movzx",
+    };
+
+    let from_asm_type = asm_type_from_type(&from_type);
+    let to_asm_type = asm_type_from_type(&to_type);
+
+    let write_val = val.into_write_val(codegen_context);
+    write_val.to_addressing_str(&mut codegen_context.value_buf, to_asm_type);
+    write!(codegen_context.asm_buf, "\t{} {}, ", instruction, codegen_context.value_buf).unwrap();
+    write_val.to_addressing_str(&mut codegen_context.value_buf, from_asm_type);
+    writeln!(codegen_context.asm_buf, "{}", codegen_context.value_buf).unwrap();
+    write_val.into()
+}
+
+fn codegen_cast_float_to_float(codegen_context : &mut CodegenContext, val : Value, from_kind : FloatKind, to_kind : FloatKind) -> Value {
+    match (from_kind, to_kind){
+        (FloatKind::Float, FloatKind::Double) =>{
             let write_val = val.into_write_val(codegen_context);
-            write_val.to_addressing_str(&mut codegen_context.value_buf, AsmType::Dword);
-            write!(codegen_context.asm_buf, "\tmovzx {}, ", codegen_context.value_buf).unwrap();
-            write_val.to_addressing_str(&mut codegen_context.value_buf, AsmType::Byte);
+            write_val.to_addressing_str(&mut codegen_context.value_buf, AsmType::Double);
+            write!(codegen_context.asm_buf, "\tcvtss2sd {}, ", codegen_context.value_buf).unwrap();
+            write_val.to_addressing_str(&mut codegen_context.value_buf, AsmType::Single);
             writeln!(codegen_context.asm_buf, "{}", codegen_context.value_buf).unwrap();
-
             write_val.into()
-        }
-        _ => todo!(),
+        },
+        (FloatKind::Double, FloatKind::Float) => {
+            let write_val = val.into_write_val(codegen_context);
+            write_val.to_addressing_str(&mut codegen_context.value_buf, AsmType::Single);
+            write!(codegen_context.asm_buf, "\tcvtsd2ss {}, ", codegen_context.value_buf).unwrap();
+            write_val.to_addressing_str(&mut codegen_context.value_buf, AsmType::Double);
+            writeln!(codegen_context.asm_buf, "{}", codegen_context.value_buf).unwrap();
+            write_val.into()
+        },
+        _ => val,
     }
 }
 
 fn codegen_cast(codegen_context : &mut CodegenContext, val : Value, from : &Type, to : &Type) -> Value {
-    if from == to {
-        return val;
-    }
     match (from, to){
+        (from, to) if from == to => val,
+        (Type::Function(_), Type::Ptr(func)) if from == func.as_ref() => val,
         (Type::Integer(from_sign, from), Type::Integer(to_sign, to)) => {
-            codegen_cast_integer(codegen_context, val, *from_sign, from, *to_sign, to)
+            codegen_cast_int_to_int(codegen_context, val, *from_sign, *from, *to_sign, *to)
         }
-        _ => todo!()
+        (Type::Float(from_kind), Type::Float(to_kind)) => {
+            codegen_cast_float_to_float(codegen_context, val, *from_kind, *to_kind)
+        }
+        _ => todo!("(from, to) : ({:?}, {:?})", from, to), // TODO : real error handling
     }
 }
 
-fn codegen_div(codegen_context : &mut CodegenContext, lhs_value : Value, rhs_value : Value, div_type : AsmType, sign : Sign, res_reg : Reg, other_reg : Reg) -> Value {
+fn codegen_div(codegen_context : &mut CodegenContext, lhs_value : Value, rhs_value : Value, div_type : AsmType, sign : Sign, res_reg : IntReg, other_reg : IntReg) -> Value {
     // TODO : can I optimize this ?
-    let should_save_other_reg = codegen_context.used_regs[other_reg as usize] && !matches!(lhs_value, Value::Reg(r) if r == other_reg) && !matches!(rhs_value, Value::Reg(r) if r == other_reg);
+    let should_save_other_reg = codegen_context.used_regs.used_int_regs[other_reg as usize] && !matches!(lhs_value, Value::IntReg(r) if r == other_reg) && !matches!(rhs_value, Value::IntReg(r) if r == other_reg);
     if should_save_other_reg {
-        emit_single_op_instr(codegen_context, "push", &Value::Reg(other_reg), AsmType::Qword);
+        emit_single_op_instr(codegen_context, "push", &Value::IntReg(other_reg), AsmType::Qword);
     }
 
-    let should_save_res_reg = codegen_context.used_regs[res_reg as usize] && !matches!(lhs_value, Value::Reg(r) if r == res_reg) && !matches!(rhs_value, Value::Reg(r) if r == res_reg);
+    let should_save_res_reg = codegen_context.used_regs.used_int_regs[res_reg as usize] && !matches!(lhs_value, Value::IntReg(r) if r == res_reg) && !matches!(rhs_value, Value::IntReg(r) if r == res_reg);
     if should_save_res_reg {
-        emit_single_op_instr(codegen_context, "push", &Value::Reg(res_reg), AsmType::Qword);
+        emit_single_op_instr(codegen_context, "push", &Value::IntReg(res_reg), AsmType::Qword);
     }
-    codegen_context.mark_reg_as_used(res_reg);
-    codegen_context.mark_reg_as_used(other_reg);
+    codegen_context.mark_int_reg_as_used(res_reg);
+    codegen_context.mark_int_reg_as_used(other_reg);
     
 
-    let is_division = res_reg == Reg::Rax;
+    let is_division = res_reg == IntReg::Rax;
     match lhs_value {
-        Value::Reg(Reg::Rax) if is_division => {},
+        Value::IntReg(IntReg::Rax) if is_division => {},
         _ => {
-            emit_mov(codegen_context, &WriteVal::Reg(Reg::Rax), lhs_value.clone(), div_type);
-            if !matches!(lhs_value, Value::Reg(Reg::Rax) | Value::Reg(Reg::Rdx)){
+            emit_mov(codegen_context, &WriteVal::IntReg(IntReg::Rax), lhs_value.clone(), div_type);
+            if !matches!(lhs_value, Value::IntReg(IntReg::Rax) | Value::IntReg(IntReg::Rdx)){
                 codegen_context.unused_value(lhs_value);
             }
         }
@@ -158,7 +214,7 @@ fn codegen_div(codegen_context : &mut CodegenContext, lhs_value : Value, rhs_val
     let instruction = match sign {
         Sign::Unsigned => {
             // make rdx all 0, doesn't need to do it use the qword type here, will entirely zero it with just dword, and make it a smaller instruction
-            emit_binary_instr(codegen_context, "xor", &WriteVal::Reg(Reg::Rdx), &Value::Reg(Reg::Rdx), AsmType::Dword);
+            emit_binary_instr(codegen_context, "xor", &WriteVal::IntReg(IntReg::Rdx), &Value::IntReg(IntReg::Rdx), AsmType::Dword);
             "div"
         }
         Sign::Signed => {
@@ -168,34 +224,35 @@ fn codegen_div(codegen_context : &mut CodegenContext, lhs_value : Value, rhs_val
                 AsmType::Word => "cwd",
                 AsmType::Dword => "cdq",
                 AsmType::Qword => "cqo",
+                AsmType::Single | AsmType::Double => unreachable!(),
             };
             writeln!(codegen_context.asm_buf, "\t{}", instr).unwrap();
             "idiv"
         }
     };
     
-    let rhs_reg = rhs_value.into_reg(codegen_context).unwrap();
+    let rhs_reg = rhs_value.into_int_reg(codegen_context).unwrap();
     writeln!(codegen_context.asm_buf, "\t{} {}", instruction, rhs_reg.to_addressing_str(div_type)).unwrap();
-    codegen_context.unused_value(Value::Reg(rhs_reg));
+    codegen_context.unused_value(Value::IntReg(rhs_reg));
 
     let mut final_res_reg = res_reg;
     if should_save_other_reg {
-        let new_res_reg = codegen_context.next_reg().unwrap();
-        emit_mov(codegen_context, &WriteVal::Reg(new_res_reg),  Value::Reg(res_reg), div_type);
+        let new_res_reg = codegen_context.next_int_reg().unwrap();
+        emit_mov(codegen_context, &WriteVal::IntReg(new_res_reg),  Value::IntReg(res_reg), div_type);
         final_res_reg = new_res_reg;
-        emit_single_op_instr(codegen_context, "pop", &Value::Reg(res_reg), AsmType::Qword);
+        emit_single_op_instr(codegen_context, "pop", &Value::IntReg(res_reg), AsmType::Qword);
     }
     if should_save_other_reg{
-        emit_single_op_instr(codegen_context, "pop", &Value::Reg(other_reg), AsmType::Qword);
+        emit_single_op_instr(codegen_context, "pop", &Value::IntReg(other_reg), AsmType::Qword);
     }
-    codegen_context.used_regs[res_reg as usize] = should_save_res_reg;
-    codegen_context.used_regs[other_reg as usize] = should_save_other_reg;
-    codegen_context.used_regs[final_res_reg as usize] = true;
-    Value::Reg(final_res_reg)
+    codegen_context.used_regs.used_int_regs[res_reg as usize] = should_save_res_reg;
+    codegen_context.used_regs.used_int_regs[other_reg as usize] = should_save_other_reg;
+    codegen_context.used_regs.used_int_regs[final_res_reg as usize] = true;
+    Value::IntReg(final_res_reg)
 }
 
 fn codegen_logical_and(codegen_context : &mut CodegenContext, lhs : Value, rhs : &ExprAst) -> Result<Value, CodegenError> {
-    let output_reg = codegen_context.next_reg().unwrap();
+    let output_reg = codegen_context.next_int_reg().unwrap();
 
     // TODO : add comments like in if, for, while to make the labels clear
 
@@ -213,19 +270,19 @@ fn codegen_logical_and(codegen_context : &mut CodegenContext, lhs : Value, rhs :
     writeln!(codegen_context.asm_buf, "\tje {}", false_label).unwrap();
 
 
-    emit_mov(codegen_context, &WriteVal::Reg(output_reg), Value::Constant(1), AsmType::Dword);
+    emit_mov(codegen_context, &WriteVal::IntReg(output_reg), Value::Constant(1), AsmType::Dword);
     writeln!(codegen_context.asm_buf, "\tjmp {}", after_label).unwrap();
 
     enter_label(codegen_context, &false_label);
-    emit_mov(codegen_context, &WriteVal::Reg(output_reg), Value::Constant(0), AsmType::Dword);
+    emit_mov(codegen_context, &WriteVal::IntReg(output_reg), Value::Constant(0), AsmType::Dword);
 
     enter_label(codegen_context, &after_label);
     
-    Ok(Value::Reg(output_reg))
+    Ok(Value::IntReg(output_reg))
 }
 
 fn codegen_logical_or(codegen_context : &mut CodegenContext, lhs : Value, rhs : &ExprAst) -> Result<Value, CodegenError> {
-    let output_reg = codegen_context.next_reg().unwrap();
+    let output_reg = codegen_context.next_int_reg().unwrap();
 
     // TODO : add comments like in if, for, while to make the labels clear
 
@@ -244,15 +301,15 @@ fn codegen_logical_or(codegen_context : &mut CodegenContext, lhs : Value, rhs : 
     writeln!(codegen_context.asm_buf, "\tje {}", false_label).unwrap();
 
     enter_label(codegen_context, &true_label);
-    emit_mov(codegen_context, &WriteVal::Reg(output_reg), Value::Constant(1), AsmType::Dword);
+    emit_mov(codegen_context, &WriteVal::IntReg(output_reg), Value::Constant(1), AsmType::Dword);
     writeln!(codegen_context.asm_buf, "\tjmp {}", after_label).unwrap();
 
     enter_label(codegen_context, &false_label);
-    emit_mov(codegen_context, &WriteVal::Reg(output_reg), Value::Constant(0), AsmType::Dword);
+    emit_mov(codegen_context, &WriteVal::IntReg(output_reg), Value::Constant(0), AsmType::Dword);
 
     enter_label(codegen_context, &after_label);
     
-    Ok(Value::Reg(output_reg))
+    Ok(Value::IntReg(output_reg))
 }
 
 fn codegen_logical_op(codegen_context : &mut CodegenContext, lhs : &ExprAst, op : BinaryOp, rhs : &ExprAst) -> Result<Value, CodegenError>{
@@ -277,7 +334,7 @@ fn codegen_binop(codegen_context : &mut CodegenContext, lhs : &ExprAst, op : Bin
     let mut rhs_val = codegen_expr(codegen_context, rhs)?;
     match (&lhs_val, &rhs_val){
         // TODO : add also mem
-        (Value::Constant(_), Value::Reg(_)) => {
+        (Value::Constant(_), Value::IntReg(_)) => {
             mem::swap(&mut lhs_val, &mut rhs_val);
         }
         _ => {}
@@ -295,8 +352,8 @@ fn codegen_binop(codegen_context : &mut CodegenContext, lhs : &ExprAst, op : Bin
     if op == BinaryOp::Div || op == BinaryOp::Rem {
         let (sign, _) = expr_type.as_integer_type().expect("expected an integer type"); // TODO : better error handling
         let (res_reg, other_reg) = match op {
-            BinaryOp::Div => (Reg::Rax, Reg::Rdx),
-            BinaryOp::Rem => (Reg::Rdx, Reg::Rax), 
+            BinaryOp::Div => (IntReg::Rax, IntReg::Rdx),
+            BinaryOp::Rem => (IntReg::Rdx, IntReg::Rax), 
             _ => unreachable!(),
         };
         return Ok(codegen_div(codegen_context, lhs_val, rhs_val, reg_type, sign, res_reg, other_reg));
@@ -382,16 +439,16 @@ fn codegen_postfix(codegen_context : &mut CodegenContext, val : &ExprAst, op : P
 
     let val = match op {
         PostfixOp::PlusPlus => {
-            let reg = codegen_context.next_reg().unwrap();
-            emit_mov(codegen_context, &WriteVal::Reg(reg), Value::Mem(mem_addr.clone()), asm_type);
+            let reg = codegen_context.next_int_reg().unwrap();
+            emit_mov(codegen_context, &WriteVal::IntReg(reg), Value::Mem(mem_addr.clone()), asm_type);
             emit_binary_instr(codegen_context, "add", &WriteVal::Mem(mem_addr), &Value::Constant(1), asm_type);
-            Value::Reg(reg)
+            Value::IntReg(reg)
         }
         PostfixOp::MinusMinus => {
-            let reg = codegen_context.next_reg().unwrap();
-            emit_mov(codegen_context, &WriteVal::Reg(reg), Value::Mem(mem_addr.clone()), asm_type);
+            let reg = codegen_context.next_int_reg().unwrap();
+            emit_mov(codegen_context, &WriteVal::IntReg(reg), Value::Mem(mem_addr.clone()), asm_type);
             emit_binary_instr(codegen_context, "sub", &WriteVal::Mem(mem_addr), &Value::Constant(1), asm_type);
-            Value::Reg(reg)
+            Value::IntReg(reg)
         }
     };
     Ok(val)
@@ -406,28 +463,41 @@ fn codegen_var_use(codegen_context : &mut CodegenContext, var_name : &str) -> Re
         _ => {},
     }
     
-    let reg = codegen_context.next_reg().unwrap();
-    let var = codegen_context.get_var(var_name)?;
+    
+    
+    let var = codegen_context.get_var(var_name)?.clone();
     let var_type = &var.var_type;
+    let write_val = match var_type {
+        Type::Integer(_, _) | Type::Ptr(_) | Type::Function(_) => {
+            let reg = codegen_context.next_int_reg().unwrap();
+            WriteVal::IntReg(reg)
+        },
+        Type::Float(_) => {
+            let reg = codegen_context.next_float_reg().unwrap();
+            WriteVal::FloatReg(reg)
+        },
+        Type::Void => unreachable!(),
+    };
     let mov_type = asm_type_from_type(var_type);
     match var.storage {
         VarStorage::StackOff(stack_offset) => {
-            emit_mov(codegen_context, &WriteVal::Reg(reg), Value::Mem(mem_addr_from_stack_off(stack_offset)), mov_type);
+            emit_mov(codegen_context, &write_val, Value::Mem(mem_addr_from_stack_off(stack_offset)), mov_type);
         },
         VarStorage::GlobalVar => {
             let mem_addr = MemAddr::Offset { 
-                reg: Reg::Rip, 
+                reg: IntReg::Rip, 
                 off: Offset::Label(Box::from(var_name)) 
             };
-            emit_mov(codegen_context, &WriteVal::Reg(reg), Value::Mem(mem_addr), mov_type);
+            emit_mov(codegen_context, &write_val, Value::Mem(mem_addr), mov_type);
         }
         VarStorage::Function => {
             // static functions
-            writeln!(codegen_context.asm_buf, "\tlea {}, [rip+{}]", reg.to_addressing_str(AsmType::Qword), var_name).unwrap();
+            write_val.to_addressing_str(&mut codegen_context.value_buf, AsmType::Qword);
+            writeln!(codegen_context.asm_buf, "\tlea {}, [rip+{}]", codegen_context.value_buf, var_name).unwrap();
         }
     }
     
-    Ok(Value::Reg(reg))
+    Ok(write_val.into())
 }
 
 // returns label str
@@ -449,17 +519,17 @@ fn generate_string_const(codegen_context : &mut CodegenContext, str : &str) -> S
 
 fn codegen_string(codegen_context : &mut CodegenContext, str : &str) -> Value {
     let label_str = generate_string_const(codegen_context, str);
-    let new_reg = codegen_context.next_reg().unwrap();
-    let str_mem = MemAddr::Offset { reg: Reg::Rip, off: Offset::Label(label_str.into_boxed_str()) };
-    emit_binary_instr(codegen_context, "lea", &WriteVal::Reg(new_reg), &Value::Mem(str_mem), AsmType::Qword);
-    Value::Reg(new_reg)
+    let new_reg = codegen_context.next_int_reg().unwrap();
+    let str_mem = MemAddr::Offset { reg: IntReg::Rip, off: Offset::Label(label_str.into_boxed_str()) };
+    emit_binary_instr(codegen_context, "lea", &WriteVal::IntReg(new_reg), &Value::Mem(str_mem), AsmType::Qword);
+    Value::IntReg(new_reg)
 }
 
 fn codegen_sizeof(codegen_context : &CodegenContext, sizeof_arg : &SizeofArg) -> Value {
     let type_size = match sizeof_arg {
         SizeofArg::Type(t) => type_size(t),
         SizeofArg::Expr(e) => {
-            type_size(&e.get_type(&codegen_context.local_vars))
+            type_size(&e.get_type(&codegen_context.vars))
         }
     };
     Value::Constant(type_size as i64)
@@ -468,20 +538,20 @@ fn codegen_sizeof(codegen_context : &CodegenContext, sizeof_arg : &SizeofArg) ->
 fn codegen_expr(codegen_context : &mut CodegenContext, ast : &ExprAst) -> Result<Value, CodegenError> {
     let v = match ast {
         ExprAst::Number(nb) => codegen_number(*nb),
-        ExprAst::Float(f) => codegen_float_number(*f),
+        ExprAst::Float(f) => codegen_float_number(codegen_context, *f),
         ExprAst::Char(c) => codegen_char(*c),
         ExprAst::Sizeof(sizeof_arg) => codegen_sizeof(codegen_context, sizeof_arg),
         ExprAst::VarUse(var_name) => codegen_var_use(codegen_context, var_name)?,
         ExprAst::BinOp { lhs, op, rhs } => {
-            let expr_type = ast.get_type(&codegen_context.local_vars);
+            let expr_type = ast.get_type(&codegen_context.vars);
             codegen_binop(codegen_context, lhs.as_ref(), *op, rhs.as_ref(), &expr_type)?
         },
         ExprAst::InfixOp { op, val } => {
-            let expr_type = ast.get_type(&codegen_context.local_vars);
+            let expr_type = ast.get_type(&codegen_context.vars);
             codegen_infix(codegen_context, *op, val.as_ref(), &expr_type)?
         }
         ExprAst::PostfixOp { val, op } => {
-            let expr_type = ast.get_type(&codegen_context.local_vars);
+            let expr_type = ast.get_type(&codegen_context.vars);
             codegen_postfix(codegen_context, val, *op, &expr_type)?
         }
         ExprAst::FunctionCall { fun, args } => {
@@ -500,7 +570,7 @@ const RET_LABEL_PREFIX : &str = ".Lret";
 fn codegen_return(codegen_context : &mut CodegenContext, val : &ExprAst) -> Result<(), CodegenError> {
     let val = codegen_expr(codegen_context, val)?;
     let mov_type = asm_type_from_type(&codegen_context.current_fun_return_type);
-    emit_mov(codegen_context, &WriteVal::Reg(Reg::Rax), val.clone(), mov_type);
+    emit_mov(codegen_context, &WriteVal::IntReg(IntReg::Rax), val.clone(), mov_type);
     writeln!(codegen_context.asm_buf, "\tjmp {}_{}", RET_LABEL_PREFIX, codegen_context.current_fun_name.as_ref().unwrap()).unwrap();
     codegen_context.unused_value(val);
     Ok(())
@@ -517,7 +587,10 @@ fn codegen_var_decl(codegen_context : &mut CodegenContext, name : &str, var_type
     })?;
 
     if let Some(init) = init {
-        let val = codegen_expr(codegen_context, init)?;
+        let init_type = init.get_type(&codegen_context.vars);
+        let mut val = codegen_expr(codegen_context, init)?;
+        val = codegen_cast(codegen_context, val, &init_type, var_type);
+
         let mov_type = asm_type_from_type(var_type);
         let var_mem = WriteVal::Mem(mem_addr_from_stack_off(stack_offset));
         emit_mov(codegen_context, &var_mem, val.clone(), mov_type);

@@ -1,4 +1,4 @@
-use crate::{codegen::{context::CodegenContext, regs::Reg, values::{MemAddr, Offset, Value, WriteVal}}, types::{FloatKind, IntegerType, Type}};
+use crate::{codegen::{context::CodegenContext, regs::IntReg, values::{MemAddr, Offset, Value, WriteVal}}, types::{FloatKind, IntegerType, Type}};
 
 use std::fmt::Write as _;
 
@@ -22,6 +22,8 @@ pub(crate) enum AsmType {
     Word,
     Dword,
     Qword,
+    Single, // single precision : float
+    Double,
 }
 
 pub(crate) fn emit_mov(codegen_context : &mut CodegenContext, to : &WriteVal, mut from : Value, reg_type : AsmType){
@@ -30,11 +32,18 @@ pub(crate) fn emit_mov(codegen_context : &mut CodegenContext, to : &WriteVal, mu
         return;
     }
 
+    // TODO : if mov 0, do a xor
+
     if let Value::Constant(nb) = from && nb > i32::MAX as i64 && matches!(to, WriteVal::Mem(_)) {
         from = from.into_write_val(codegen_context).into();
     }
-
-    emit_binary_instr(codegen_context, "mov", to, &from, reg_type);
+    // TODO : add case for movq depending of the from or the to ?
+    let instruction = match reg_type {
+        AsmType::Single => "movss",
+        AsmType::Double => "movsd",
+        _ => "mov",
+    };
+    emit_binary_instr(codegen_context, instruction, to, &from, reg_type);
 }
 
 fn type_size_integer(integer_type : IntegerType) -> u32 {
@@ -62,7 +71,7 @@ pub(crate) fn type_size(var_type : &Type) -> u32 {
     }
 }
 
-fn asm_type_from_type_integer(t : IntegerType) -> AsmType{
+fn asm_type_from_type_integer(t : IntegerType) -> AsmType {
     match t {
         IntegerType::Char => AsmType::Byte,
         IntegerType::Short => AsmType::Word,
@@ -71,17 +80,24 @@ fn asm_type_from_type_integer(t : IntegerType) -> AsmType{
     }
 }
 
+fn asm_type_from_type_float(f : FloatKind) -> AsmType {
+    match f {
+        FloatKind::Float => AsmType::Single,
+        FloatKind::Double => AsmType::Double,
+    }
+}
+
 pub(crate) fn asm_type_from_type(t : &Type) -> AsmType {
     match t {
         Type::Integer(_, i_t) => asm_type_from_type_integer(*i_t),
-        Type::Float(f) => todo!(), // TODO (do I need to change type of mov because of it ? add a special type of AsmType for it ?)
+        Type::Float(f) => asm_type_from_type_float(*f),
         Type::Function(_) | Type::Ptr { .. } => AsmType::Qword,
         Type::Void => panic!("trying to use a incomplete type : {:?}", t),
     }
 }
 
 pub(crate) fn mem_addr_from_stack_off(stack_offset : u32) -> MemAddr {
-    MemAddr::Offset { reg: Reg::Rbp, off: Offset::Constant(-(stack_offset as i32)) }
+    MemAddr::Offset { reg: IntReg::Rbp, off: Offset::Constant(-(stack_offset as i32)) }
 }
 
 pub(crate) fn enter_label(codegen_context : &mut CodegenContext, label : &str){
