@@ -10,8 +10,9 @@ pub(crate) struct UsedRegs {
     pub used_float_regs : [bool; FloatReg::Count as usize],
 }
 
-// TODO : why just not merge those, because there is already Scopes to remove the local ones (then no need for a Vars struct, can go to one FxHashMap again)
+
 pub(crate) struct Vars {
+    // TODO : replace the local vars map with the scopes here (because a variable can be shadowed between scopes), will need to replace the hashset with a hashmap like here for the scopes
     pub local_vars : FxHashMap<Box<str>, Var>,
     pub global_vars : FxHashMap<Box<str>, Var>,
 }

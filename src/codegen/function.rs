@@ -110,8 +110,6 @@ impl From<ArgReg> for Value {
     }
 }
 
-// TODO : have an iterator which from the types of the args, will creates the regs
-
 // TODO : add .type	[FUNCTION NAME], @function and add .size [FUNCTION NAME], .-[FUNCTION NAME] like in gcc
 pub(crate) fn codegen_function(codegen_context : &mut CodegenContext, name : &str, body: &[StatementAst], return_type : &Type, args : &[Arg], is_variadic : bool) -> Result<(), CodegenError> {
     let args_float_count = args.iter().filter(|a| matches!(&a.arg_type, Type::Float(_))).count();
