@@ -2,7 +2,7 @@ use std::{fmt::Write as _, fs::File, io::Write as _, mem, path::Path};
 
 use rustc_hash::FxHashSet;
 
-use crate::{codegen::{context::CodegenContext, function::{codegen_func_proto, codegen_function, codegen_function_call}, regs::IntReg, utils::{AsmType, asm_type_from_type, emit_binary_instr, emit_mov, emit_single_op_instr, enter_label, mem_addr_from_stack_off}, values::{MemAddr, Offset, Value, WriteVal}}, lexer::Operator, optimizer::optimize_expr, parser::{BinaryOp, ExprAst, PostfixOp, SizeofArg, StatementAst, TopLevelAst}, types::{FloatKind, IntegerType, Sign, Type}};
+use crate::{codegen::{context::CodegenContext, function::{codegen_func_proto, codegen_function, codegen_function_call}, regs::IntReg, utils::{AsmType, asm_type_from_type, emit_binary_instr, emit_mov, emit_single_op_instr, emit_single_op_instr_write, enter_label, mem_addr_from_stack_off}, values::{MemAddr, Offset, Value, WriteVal}}, lexer::Operator, optimizer::optimize_expr, parser::{BinaryOp, ExprAst, PostfixOp, SizeofArg, StatementAst, TopLevelAst}, types::{FloatKind, IntegerType, Sign, Type}};
 
 pub(crate) use crate::codegen::{utils::type_size, context::Vars};
 
@@ -185,12 +185,12 @@ fn codegen_int_div(codegen_context : &mut CodegenContext, lhs_value : Value, rhs
     // TODO : can I optimize this ?
     let should_save_other_reg = codegen_context.used_regs.used_int_regs[other_reg as usize] && !matches!(lhs_value, Value::IntReg(r) if r == other_reg) && !matches!(rhs_value, Value::IntReg(r) if r == other_reg);
     if should_save_other_reg {
-        emit_single_op_instr(codegen_context, "push", &Value::IntReg(other_reg), AsmType::Qword);
+        emit_single_op_instr(codegen_context, "push", Value::IntReg(other_reg), AsmType::Qword);
     }
 
     let should_save_res_reg = codegen_context.used_regs.used_int_regs[res_reg as usize] && !matches!(lhs_value, Value::IntReg(r) if r == res_reg) && !matches!(rhs_value, Value::IntReg(r) if r == res_reg);
     if should_save_res_reg {
-        emit_single_op_instr(codegen_context, "push", &Value::IntReg(res_reg), AsmType::Qword);
+        emit_single_op_instr(codegen_context, "push", Value::IntReg(res_reg), AsmType::Qword);
     }
     codegen_context.mark_int_reg_as_used(res_reg);
     codegen_context.mark_int_reg_as_used(other_reg);
@@ -236,10 +236,10 @@ fn codegen_int_div(codegen_context : &mut CodegenContext, lhs_value : Value, rhs
         let new_res_reg = codegen_context.next_int_reg().unwrap();
         emit_mov(codegen_context, &WriteVal::IntReg(new_res_reg),  Value::IntReg(res_reg), div_type);
         final_res_reg = new_res_reg;
-        emit_single_op_instr(codegen_context, "pop", &Value::IntReg(res_reg), AsmType::Qword);
+        emit_single_op_instr_write(codegen_context, "pop", &WriteVal::IntReg(res_reg), AsmType::Qword);
     }
     if should_save_other_reg{
-        emit_single_op_instr(codegen_context, "pop", &Value::IntReg(other_reg), AsmType::Qword);
+        emit_single_op_instr_write(codegen_context, "pop", &WriteVal::IntReg(other_reg), AsmType::Qword);
     }
     codegen_context.used_regs.used_int_regs[res_reg as usize] = should_save_res_reg;
     codegen_context.used_regs.used_int_regs[other_reg as usize] = should_save_other_reg;
@@ -317,6 +317,17 @@ fn codegen_logical_op(codegen_context : &mut CodegenContext, lhs : &ExprAst, op 
     }
 }
 
+fn is_op_commutative(op : BinaryOp) -> bool {
+    match op {
+        BinaryOp::Plus | BinaryOp::Mult | BinaryOp::Cmp | BinaryOp::NotEq | 
+        BinaryOp::BitwiseAnd | BinaryOp::BitwiseOr | BinaryOp::BitwiseXor 
+        | BinaryOp::LogicalAnd | BinaryOp::LogicalOr => true,
+        BinaryOp::Minus | BinaryOp::Div | BinaryOp::Rem | BinaryOp::Equal 
+        | BinaryOp::Lower | BinaryOp::LowerEqual | BinaryOp::Upper | BinaryOp::UpperEqual
+        | BinaryOp::LeftShift | BinaryOp::RightShift => false,
+    }
+}
+
 fn codegen_binop(codegen_context : &mut CodegenContext, lhs : &ExprAst, op : BinaryOp, rhs : &ExprAst, expr_type : &Type) -> Result<Value, CodegenError> {
     if op == BinaryOp::Equal {
         return codegen_assign(codegen_context, lhs, rhs, expr_type);
@@ -332,7 +343,7 @@ fn codegen_binop(codegen_context : &mut CodegenContext, lhs : &ExprAst, op : Bin
     let mut rhs_val = codegen_expr(codegen_context, rhs)?;
     match (&lhs_val, &rhs_val){
         // TODO : add also mem
-        (Value::Constant(_), Value::IntReg(_)) => {
+        (Value::Constant(_), Value::IntReg(_)) if is_op_commutative(op) => {
             mem::swap(&mut lhs_val, &mut rhs_val);
         }
         _ => {}
@@ -357,7 +368,7 @@ fn codegen_binop(codegen_context : &mut CodegenContext, lhs : &ExprAst, op : Bin
         }
     }
 
-    if (op == BinaryOp::Div || op == BinaryOp::Rem) && !matches!(reg_type, AsmType::Single | AsmType::Double) {
+    if matches!(op, BinaryOp::Div | BinaryOp::Rem) && !matches!(reg_type, AsmType::Single | AsmType::Double) {
         let (sign, _) = expr_type.as_integer_type().expect("expected an integer type"); // TODO : better error handling
         let (res_reg, other_reg) = match op {
             BinaryOp::Div => (IntReg::Rax, IntReg::Rdx),
@@ -365,6 +376,11 @@ fn codegen_binop(codegen_context : &mut CodegenContext, lhs : &ExprAst, op : Bin
             _ => unreachable!(),
         };
         return Ok(codegen_int_div(codegen_context, lhs_val, rhs_val, reg_type, sign, res_reg, other_reg));
+    }
+
+    if matches!(op, BinaryOp::LeftShift | BinaryOp::RightShift) && !matches!(rhs_val, Value::Constant(_)) {
+        emit_mov(codegen_context, &WriteVal::IntReg(IntReg::Rcx), rhs_val.clone(), AsmType::Dword);
+        rhs_val = Value::IntReg(IntReg::Rcx);
     }
 
     // TODO : binops float
@@ -391,6 +407,21 @@ fn codegen_binop(codegen_context : &mut CodegenContext, lhs : &ExprAst, op : Bin
         (BinaryOp::Div, AsmType::Single) => "divss",
         (BinaryOp::Div, AsmType::Double) => "divsd",
         (BinaryOp::Cmp | BinaryOp::NotEq | BinaryOp::Lower | BinaryOp::Upper | BinaryOp::LowerEqual | BinaryOp::UpperEqual, _) => "cmp",
+        (BinaryOp::BitwiseAnd, _) => "and",
+        (BinaryOp::BitwiseOr, _) => "or",
+        (BinaryOp::BitwiseXor, _) => "xor",
+        (BinaryOp::LeftShift, _) => "shl",
+        (BinaryOp::RightShift, _) => {
+            let sign = match expr_type {
+                Type::Integer(sign, _) => *sign,
+                _ => unreachable!(),
+            };
+            match sign {
+                Sign::Signed => "sar",
+                Sign::Unsigned => "shr",
+            }
+            
+        },
         (BinaryOp::Equal | BinaryOp::Div | BinaryOp::Rem | BinaryOp::LogicalAnd | BinaryOp::LogicalOr, _) => unreachable!(),
     };
 
@@ -402,23 +433,23 @@ fn codegen_binop(codegen_context : &mut CodegenContext, lhs : &ExprAst, op : Bin
     let int_type = Type::Integer(Sign::Signed, IntegerType::Int);
     match op {
         BinaryOp::Cmp => {
-            emit_single_op_instr(codegen_context, "sete", &res_write_val.clone().into(), AsmType::Byte);
+            emit_single_op_instr_write(codegen_context, "sete", &res_write_val.clone().into(), AsmType::Byte);
             res_write_val = codegen_cast(codegen_context, res_write_val.into(), &char_type, &int_type).into_write_val(codegen_context);
         },
         BinaryOp::Lower => {
-            emit_single_op_instr(codegen_context, "setl", &res_write_val.clone().into(), AsmType::Byte);
+            emit_single_op_instr_write(codegen_context, "setl", &res_write_val.clone().into(), AsmType::Byte);
             res_write_val = codegen_cast(codegen_context, res_write_val.into(), &char_type, &int_type).into_write_val(codegen_context);
         }
         BinaryOp::Upper => {
-            emit_single_op_instr(codegen_context, "setg", &res_write_val.clone().into(), AsmType::Byte);
+            emit_single_op_instr_write(codegen_context, "setg", &res_write_val.clone().into(), AsmType::Byte);
             res_write_val = codegen_cast(codegen_context, res_write_val.into(), &char_type, &int_type).into_write_val(codegen_context);
         }
         BinaryOp::LowerEqual => {
-            emit_single_op_instr(codegen_context, "setle", &res_write_val.clone().into(), AsmType::Byte);
+            emit_single_op_instr_write(codegen_context, "setle", &res_write_val.clone().into(), AsmType::Byte);
             res_write_val = codegen_cast(codegen_context, res_write_val.into(), &char_type, &int_type).into_write_val(codegen_context);
         }
         BinaryOp::UpperEqual => {
-            emit_single_op_instr(codegen_context, "setge", &res_write_val.clone().into(), AsmType::Byte);
+            emit_single_op_instr_write(codegen_context, "setge", &res_write_val.clone().into(), AsmType::Byte);
             res_write_val = codegen_cast(codegen_context, res_write_val.into(), &char_type, &int_type).into_write_val(codegen_context);
         }
         _ => {},
@@ -429,7 +460,7 @@ fn codegen_binop(codegen_context : &mut CodegenContext, lhs : &ExprAst, op : Bin
     Ok(res_write_val.into())
 }
 
-fn codegen_neg_float(codegen_context : &mut CodegenContext, val : Value, reg_type : AsmType) -> Value {
+fn codegen_neg_float(codegen_context : &mut CodegenContext, val : WriteVal, reg_type : AsmType) -> Value {
     let mask_reg = codegen_context.next_float_reg().unwrap();
     let (instruction, mask_name) = match reg_type {
         AsmType::Single => {
@@ -444,9 +475,8 @@ fn codegen_neg_float(codegen_context : &mut CodegenContext, val : Value, reg_typ
     };
     let mask_mem = MemAddr::Offset { reg: IntReg::Rip, off: Offset::Label(Box::from(mask_name)) };
     emit_mov(codegen_context, &WriteVal::FloatReg(mask_reg), Value::Mem(mask_mem), reg_type);
-    let val_write_val = val.into_write_val(codegen_context);
-    emit_binary_instr(codegen_context, instruction, &val_write_val, &Value::FloatReg(mask_reg), reg_type);
-    val_write_val.into()
+    emit_binary_instr(codegen_context, instruction, &val, &Value::FloatReg(mask_reg), reg_type);
+    val.into()
 }
 
 fn codegen_infix(codegen_context : &mut CodegenContext, op : Operator, val : &ExprAst, expr_type : &Type) -> Result<Value, CodegenError> {
@@ -458,22 +488,26 @@ fn codegen_infix(codegen_context : &mut CodegenContext, op : Operator, val : &Ex
         _ => {}
     }
 
-    let val = codegen_expr(codegen_context, val)?;
+    let write_val = codegen_expr(codegen_context, val)?.into_write_val(codegen_context);
 
     let reg_type = asm_type_from_type(expr_type);
 
+    let val = write_val.clone().into();
     match op {
         Operator::Minus => {
             let instruction = match reg_type {
-                AsmType::Single | AsmType::Double => return Ok(codegen_neg_float(codegen_context, val, reg_type)),
+                AsmType::Single | AsmType::Double => return Ok(codegen_neg_float(codegen_context, write_val, reg_type)),
                 _ => "neg",
             };
-            emit_single_op_instr(codegen_context, instruction, &val, reg_type);
+            emit_single_op_instr_write(codegen_context, instruction, &val, reg_type);
+        }
+        Operator::BitwiseNot => {
+            emit_single_op_instr_write(codegen_context, "not", &val, reg_type);
         }
         _ => unreachable!(), 
     }
 
-    Ok(val)
+    Ok(val.into())
 }
 
 fn codegen_postfix(codegen_context : &mut CodegenContext, val : &ExprAst, op : PostfixOp, expr_type : &Type) -> Result<Value, CodegenError> {

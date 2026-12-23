@@ -1,6 +1,6 @@
 use arrayvec::ArrayVec;
 
-use crate::{codegen::{AsmType, CodegenError, RET_LABEL_PREFIX, Var, VarStorage, asm_type_from_type, codegen_cast, codegen_expr, codegen_statement, context::CodegenContext, emit_binary_instr, emit_mov, emit_single_op_instr, mem_addr_from_stack_off, regs::{FloatReg, IntReg}, type_size, values::{Value, WriteVal}}, parser::{Arg, ExprAst, StatementAst}, types::{FloatKind, FunctionType, Type}};
+use crate::{codegen::{AsmType, CodegenError, RET_LABEL_PREFIX, Var, VarStorage, asm_type_from_type, codegen_cast, codegen_expr, codegen_statement, context::CodegenContext, emit_binary_instr, emit_mov, emit_single_op_instr_write, mem_addr_from_stack_off, regs::{FloatReg, IntReg}, type_size, utils::emit_single_op_instr, values::{Value, WriteVal}}, parser::{Arg, ExprAst, StatementAst}, types::{FloatKind, FunctionType, Type}};
 
 use std::fmt::Write as _;
 
@@ -165,7 +165,7 @@ pub(crate) fn codegen_function(codegen_context : &mut CodegenContext, name : &st
 
     for &reg in CALLEE_SAVED_REGS {
         if codegen_context.this_fun_used_regs.used_int_regs[reg as usize]{
-            emit_single_op_instr(codegen_context, "push", &Value::IntReg(reg), AsmType::Qword);
+            emit_single_op_instr(codegen_context, "push", Value::IntReg(reg), AsmType::Qword);
         }
     }
 
@@ -178,7 +178,7 @@ pub(crate) fn codegen_function(codegen_context : &mut CodegenContext, name : &st
     writeln!(codegen_context.asm_buf, "{}_{}:", RET_LABEL_PREFIX, name).unwrap();
     for &reg in CALLEE_SAVED_REGS.iter().rev() {
         if codegen_context.this_fun_used_regs.used_int_regs[reg as usize]{
-            emit_single_op_instr(codegen_context, "pop", &Value::IntReg(reg), AsmType::Qword);
+            emit_single_op_instr_write(codegen_context, "pop", &WriteVal::IntReg(reg), AsmType::Qword);
         }
     }
 
@@ -232,7 +232,7 @@ fn get_function_type(t : &Type) -> Result<FunctionType, CodegenError> {
 fn codegen_indirect_call(codegen_context : &mut CodegenContext, fun : &ExprAst) -> Result<(), CodegenError>{
     let fun = codegen_expr(codegen_context, fun)?;
     let fun_in_reg = fun.into_int_reg(codegen_context).expect("no regs left");
-    emit_single_op_instr(codegen_context, "call", &Value::IntReg(fun_in_reg), AsmType::Qword);
+    emit_single_op_instr(codegen_context, "call", Value::IntReg(fun_in_reg), AsmType::Qword);
     Ok(())
 }
 
@@ -341,7 +341,7 @@ pub(crate) fn codegen_function_call(codegen_context : &mut CodegenContext, fun :
 
     for reg in caller_saved_regs {
         if codegen_context.used_regs.used_int_regs[reg as usize] {
-            emit_single_op_instr(codegen_context, "push", &Value::IntReg(reg), AsmType::Qword);
+            emit_single_op_instr(codegen_context, "push", Value::IntReg(reg), AsmType::Qword);
         }
     }
 
@@ -360,7 +360,7 @@ pub(crate) fn codegen_function_call(codegen_context : &mut CodegenContext, fun :
     }
     for &reg in caller_saved_regs.iter().rev() {
         if codegen_context.used_regs.used_int_regs[reg as usize] {
-            emit_single_op_instr(codegen_context, "pop", &Value::IntReg(reg), AsmType::Qword);
+            emit_single_op_instr_write(codegen_context, "pop", &WriteVal::IntReg(reg), AsmType::Qword);
         }
     }
 

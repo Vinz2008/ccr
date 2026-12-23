@@ -62,6 +62,11 @@ pub(crate) enum BinaryOp {
     LowerEqual,
     UpperEqual,
     NotEq,
+    BitwiseAnd,
+    BitwiseOr,
+    BitwiseXor,
+    LeftShift,
+    RightShift,
     LogicalAnd,
     LogicalOr,
 }
@@ -85,6 +90,11 @@ impl TryFrom<Operator> for BinaryOp {
             Operator::NotEq => BinaryOp::NotEq,
             Operator::LogicalAnd => BinaryOp::LogicalAnd,
             Operator::LogicalOr => BinaryOp::LogicalOr,
+            Operator::BitwiseAnd => BinaryOp::BitwiseAnd,
+            Operator::BitwiseOr => BinaryOp::BitwiseOr,
+            Operator::BitwiseXor => BinaryOp::BitwiseXor,
+            Operator::LeftShift => BinaryOp::LeftShift,
+            Operator::RightShift => BinaryOp::RightShift,
             _ => return Err(ParserError::WrongBinOp(value)),
         };
         Ok(binary_op)
@@ -423,10 +433,9 @@ fn parse_postfix(context : &mut ParserContext) -> Result<ExprAst, ParserError> {
 fn parse_unary(context : &mut ParserContext) -> Result<ExprAst, ParserError> {
     if let Some(Token::Operator(op)) = context.tokens.front().cloned() {
         match op {
-            Operator::Minus => {},
+            Operator::Minus | Operator::BitwiseNot => pass_token(&mut context.tokens)?,
             _ => return Err(ParserError::WrongUnaryOp(op)),
-        }
-        pass_token(&mut context.tokens)?;
+        };
         let expr = parse_postfix(context)?;
         Ok(ExprAst::InfixOp { op, val: Box::new(expr) })
     } else {
@@ -439,10 +448,14 @@ fn get_prec(binop : BinaryOp) -> u8 {
         BinaryOp::Equal => 1,
         BinaryOp::LogicalOr => 2,
         BinaryOp::LogicalAnd => 3,
-        BinaryOp::Cmp | BinaryOp::NotEq => 4,
-        BinaryOp::Lower | BinaryOp::Upper | BinaryOp::LowerEqual | BinaryOp::UpperEqual => 5,
-        BinaryOp::Plus | BinaryOp::Minus => 6,
-        BinaryOp::Mult | BinaryOp::Div | BinaryOp::Rem => 7,
+        BinaryOp::BitwiseOr => 4,
+        BinaryOp::BitwiseXor => 5,
+        BinaryOp::BitwiseAnd => 6,
+        BinaryOp::Cmp | BinaryOp::NotEq => 7,
+        BinaryOp::Lower | BinaryOp::Upper | BinaryOp::LowerEqual | BinaryOp::UpperEqual => 8,
+        BinaryOp::LeftShift | BinaryOp::RightShift => 9,
+        BinaryOp::Plus | BinaryOp::Minus => 10,
+        BinaryOp::Mult | BinaryOp::Div | BinaryOp::Rem => 11,
     }
 }
 
@@ -452,6 +465,8 @@ fn is_right_associative(binop : BinaryOp) -> bool {
         BinaryOp::Plus | BinaryOp::Minus | BinaryOp::Mult | BinaryOp::Div 
         | BinaryOp::Rem | BinaryOp::Cmp | BinaryOp::NotEq | BinaryOp::Lower 
         | BinaryOp::Upper | BinaryOp::LowerEqual | BinaryOp::UpperEqual
+        | BinaryOp::BitwiseAnd | BinaryOp::BitwiseOr | BinaryOp::BitwiseXor
+        | BinaryOp::LeftShift | BinaryOp::RightShift
         | BinaryOp::LogicalAnd | BinaryOp::LogicalOr => false,
     }
 }

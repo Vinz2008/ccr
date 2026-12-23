@@ -6,12 +6,23 @@ pub(crate) fn emit_binary_instr(codegen_context : &mut CodegenContext, instructi
     let instruction = instruction.to_owned();
     to.to_addressing_str(&mut codegen_context.value_buf, reg_type);
     write!(codegen_context.asm_buf, "\t{} {}, ", instruction, codegen_context.value_buf).unwrap();
-    from.to_addressing_str(&mut codegen_context.value_buf, reg_type);
+    
+    let from_reg_type = match instruction.as_ref() {
+        "shl" | "sar" | "shr" => AsmType::Byte,
+        _ => reg_type,
+    };
+    from.to_addressing_str(&mut codegen_context.value_buf, from_reg_type);
+    
     writeln!(codegen_context.asm_buf, "{}", codegen_context.value_buf).unwrap();
 }
 
+pub(crate) fn emit_single_op_instr(codegen_context : &mut CodegenContext, instruction : &'static str, operand : Value, reg_type : AsmType){
+    operand.to_addressing_str(&mut codegen_context.value_buf, reg_type);
+    writeln!(&mut codegen_context.asm_buf, "\t{} {}", instruction, codegen_context.value_buf).unwrap();
+}
+
 // for single operand instructions
-pub(crate) fn emit_single_op_instr(codegen_context : &mut CodegenContext, instruction : &'static str, operand : &Value, reg_type : AsmType){
+pub(crate) fn emit_single_op_instr_write(codegen_context : &mut CodegenContext, instruction : &'static str, operand : &WriteVal, reg_type : AsmType){
     operand.to_addressing_str(&mut codegen_context.value_buf, reg_type);
     writeln!(&mut codegen_context.asm_buf, "\t{} {}", instruction, codegen_context.value_buf).unwrap();
 }

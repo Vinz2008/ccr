@@ -46,6 +46,8 @@ fn optimize_binop(binop_expr : &mut ExprAst){
                 return;
             }
             optimize_expr(lhs);
+
+            // TODO : really work with signedness and types sizes for every operation
             match (lhs.as_ref(), rhs.as_ref()){
                 (&ExprAst::Number(nb_lhs), &ExprAst::Number(nb_rhs)) => {
                     let res = match op {
@@ -60,6 +62,11 @@ fn optimize_binop(binop_expr : &mut ExprAst){
                         BinaryOp::Upper => (nb_lhs > nb_rhs) as i128,
                         BinaryOp::LowerEqual => (nb_lhs <= nb_rhs) as i128,
                         BinaryOp::UpperEqual => (nb_lhs >= nb_rhs) as i128,
+                        BinaryOp::BitwiseAnd => (nb_lhs as u128 & nb_rhs as u128) as i128,
+                        BinaryOp::BitwiseOr => (nb_lhs as u128 | nb_rhs as u128) as i128,
+                        BinaryOp::BitwiseXor => (nb_lhs as u128 ^ nb_rhs as u128) as i128,
+                        BinaryOp::LeftShift => ((nb_lhs as u128) << nb_rhs as u128) as i128,
+                        BinaryOp::RightShift => ((nb_lhs as u128) >> nb_rhs as u128) as i128,
                         BinaryOp::LogicalAnd => (i128_to_bool(nb_lhs) && i128_to_bool(nb_rhs)) as i128,
                         BinaryOp::LogicalOr => (i128_to_bool(nb_lhs) || i128_to_bool(nb_rhs)) as i128,
                         BinaryOp::Equal => unreachable!(),
@@ -90,6 +97,7 @@ fn optimize_infix_op(infix_expr : &mut ExprAst){
                 &ExprAst::Number(val) => {
                     let res = match op {
                         Operator::Minus => -val,
+                        Operator::BitwiseNot => !val,
                         _ => unreachable!(),
                     };
                     Some(res)
