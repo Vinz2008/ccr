@@ -56,11 +56,7 @@ fn codegen_number(nb : i128) -> Value {
 }
 
 fn generate_float_const(codegen_context : &mut CodegenContext, f : f64) -> String {
-    // TODO : need to generate a .rodata for the number to then load it
-    let float_idx = codegen_context.next_float_idx();
-    let float_label = format!(".Ldouble{}", float_idx);
-    codegen_context.floats_to_emit.push(f);
-    float_label
+    codegen_context.floats_to_emit.push(f)
 }
 
 fn codegen_float_number(codegen_context : &mut CodegenContext, f : f64) -> Value {

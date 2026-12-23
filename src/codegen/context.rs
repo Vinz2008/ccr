@@ -1,3 +1,4 @@
+use core::slice;
 use std::{collections::hash_map::Entry, fmt::Write as _};
 
 use arrayvec::ArrayString;
@@ -58,6 +59,43 @@ impl Vars {
     }
 }
 
+pub(crate) struct FloatsToEmit {
+    floats : Vec<f64>,
+    hashmap : FxHashMap<u64, usize>,
+}
+
+const FLOAT_LABEL_PREFIX : &str = ".Ldouble";
+
+impl FloatsToEmit {
+    fn new() -> FloatsToEmit {
+        FloatsToEmit { 
+            floats: Vec::new(), 
+            hashmap: FxHashMap::default(),
+        }
+    }
+
+    pub(crate) fn push(&mut self, f : f64) -> String {
+        let float_idx = if let Some(idx) = self.hashmap.get(&f.to_bits()){
+            *idx
+        } else {
+            let float_idx = self.floats.len();
+            self.floats.push(f);
+            self.hashmap.insert(f.to_bits(), float_idx);
+            float_idx
+        };
+        
+        format!("{}{}", FLOAT_LABEL_PREFIX, float_idx)
+    }
+
+    fn is_empty(&self) -> bool {
+        self.floats.is_empty()
+    }
+
+    fn iter(&self) -> slice::Iter<'_, f64> {
+        self.floats.iter()
+    }
+}
+
 pub(crate) struct CodegenContext {
     pub asm_buf : AsmBuf,
     pub value_buf : String,
@@ -74,9 +112,8 @@ pub(crate) struct CodegenContext {
     next_idx : u32,
     scopes : Vec<Scope>,
     str_idx : u32,
-    float_idx : u32,
     pub strs_to_emit : Vec<Box<str>>, // TODO : deduplicate the strings ? (but need to keep the order for the indexes, so either use a ordered hash map, or use a hash map with also the vec)
-    pub floats_to_emit : Vec<f64>,
+    pub floats_to_emit : FloatsToEmit,
     pub goto_labels : FxHashMap<Box<str>, u32>,
 
     pub need_neg_mask_double : bool,
@@ -116,8 +153,7 @@ impl CodegenContext {
             strs_to_emit: Vec::new(),
             str_idx: 0,
             goto_labels: FxHashMap::default(),
-            float_idx: 0,
-            floats_to_emit: Vec::new(),
+            floats_to_emit: FloatsToEmit::new(),
             need_neg_mask_float: false,
             need_neg_mask_double: false,
         }
@@ -168,12 +204,6 @@ impl CodegenContext {
     pub(crate) fn next_str_idx(&mut self) -> u32 {
         let next = self.str_idx;
         self.str_idx += 1;
-        next
-    }
-
-    pub(crate) fn next_float_idx(&mut self) -> u32 {
-        let next = self.float_idx;
-        self.float_idx += 1;
         next
     }
 
@@ -274,10 +304,11 @@ impl CodegenContext {
         }
 
         // TODO : deduplicate these (need to check it when adding it to the vec)
+        // TODO : should I align these
         if !self.floats_to_emit.is_empty(){
             writeln!(self.asm_buf, ".section .rodata").unwrap();
             for (idx, &float) in self.floats_to_emit.iter().enumerate(){
-                writeln!(self.asm_buf, ".Ldouble{}:", idx).unwrap();
+                writeln!(self.asm_buf, "{}{}:", FLOAT_LABEL_PREFIX, idx).unwrap();
                 writeln!(self.asm_buf, "\t.double {}", float).unwrap();
             }
         }

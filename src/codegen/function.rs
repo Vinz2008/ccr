@@ -238,7 +238,7 @@ fn codegen_indirect_call(codegen_context : &mut CodegenContext, fun : &ExprAst) 
 
 // TODO : improve this code
 
-fn save_args_regs_alread_used(codegen_context : &mut CodegenContext, args_layout : &ArgsLayout, args_values : &mut [Value], args_types : Vec<Type>, args_asm_types : &[AsmType]){
+fn save_args_regs_alread_used(codegen_context : &mut CodegenContext, args_layout : &ArgsLayout, args_values : &mut [Value], args_asm_types : &[AsmType]){
     // TODO : make used the args regs ? to not have to move them then ?
 
     for (arg_idx, &arg_storage) in args_layout.arg_storages.iter().enumerate() {
@@ -319,7 +319,7 @@ pub(crate) fn codegen_function_call(codegen_context : &mut CodegenContext, fun :
 
     let args_layout = ArgsLayout::new(&args_types);
     
-    save_args_regs_alread_used(codegen_context, &args_layout, &mut args_values, args_types.to_vec(), &args_asm_types);
+    save_args_regs_alread_used(codegen_context, &args_layout, &mut args_values, &args_asm_types);
 
     // TODO : do something like this about reg for return in float (xmm0 ?)
     if let Some(pos) = args_values.iter().position(|e| e == &Value::IntReg(IntReg::Rax)){
