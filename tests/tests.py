@@ -49,6 +49,8 @@ def run_test(test_file : str, should_fail : bool):
         a_out_return_code = pipe.returncode
         running_a_out_succeeded = not has_crashed(a_out_return_code)
 
+    print(should_fail, compiler_succeeded, running_a_out_succeeded)
+
     succeeded = ((should_fail and not compiler_succeeded) or (not should_fail and compiler_succeeded)) and running_a_out_succeeded
     if succeeded:
         passed_tests += 1

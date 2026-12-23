@@ -88,6 +88,7 @@ pub(crate) enum Token {
     Unsigned,
     Void,
     Restrict,
+    Continue,
     Identifier(Box<str>), // TODO : replace by identifier using a string interner (use FxHashMap, https://github.com/Vinz2008/rustaml/blob/main/src/string_intern.rs or https://matklad.github.io/2020/03/22/fast-simple-rust-interner.html)
     String(Box<str>),
 }
@@ -295,6 +296,7 @@ fn lex_identifier(context : &mut LexerContext) -> Result<(), LexerError>{
         "goto" => Token::Goto,
         "extern" => Token::Extern,
         "typedef" => Token::Typedef,
+        "continue" => Token::Continue,
         "restrict" | "__restrict" => Token::Restrict,
         "__attribute__" | "__attribute" => return pass_attribute(context),
         _ => Token::Identifier(identifier.into_boxed_str()),

@@ -232,7 +232,7 @@ fn codegen_int_div(codegen_context : &mut CodegenContext, lhs_value : Value, rhs
     codegen_context.unused_value(Value::IntReg(rhs_reg));
 
     let mut final_res_reg = res_reg;
-    if should_save_other_reg {
+    if should_save_res_reg {
         let new_res_reg = codegen_context.next_int_reg().unwrap();
         emit_mov(codegen_context, &WriteVal::IntReg(new_res_reg),  Value::IntReg(res_reg), div_type);
         final_res_reg = new_res_reg;
@@ -694,7 +694,8 @@ fn codegen_scope(codegen_context : &mut CodegenContext, body : &[StatementAst]) 
 
 fn codegen_while(codegen_context : &mut CodegenContext, condition : &ExprAst, while_body : &StatementAst) -> Result<(), CodegenError> {
     let while_idx = codegen_context.next_idx();
-    let cond_label = codegen_context.next_label_str();
+    let cond_idx = codegen_context.next_idx();
+    let cond_label = CodegenContext::label_from_idx(cond_idx);
     writeln!(codegen_context.asm_buf, "# while condition {}", while_idx).unwrap();
     enter_label(codegen_context, &cond_label);
     
@@ -705,7 +706,9 @@ fn codegen_while(codegen_context : &mut CodegenContext, condition : &ExprAst, wh
     writeln!(codegen_context.asm_buf, "\tjz {}", end_label).unwrap(); // TODO : replace the test and jz these with more ergonomic like jump_if_false
 
     writeln!(codegen_context.asm_buf, "# while body {}", while_idx).unwrap();
+    codegen_context.continue_label_idx = Some(cond_idx);
     codegen_statement(codegen_context, while_body)?;
+    codegen_context.continue_label_idx = None;
 
     writeln!(codegen_context.asm_buf, "\tjmp {}", cond_label).unwrap();
 
@@ -718,11 +721,19 @@ fn codegen_while(codegen_context : &mut CodegenContext, condition : &ExprAst, wh
 fn codegen_do_while(codegen_context : &mut CodegenContext, condition : &ExprAst, while_body : &StatementAst) -> Result<(), CodegenError> {
     let do_while_idx = codegen_context.next_idx();
 
-    writeln!(codegen_context.asm_buf, "# do while body {}", do_while_idx).unwrap();
     let body_label = codegen_context.next_label_str();
-    enter_label(codegen_context, &body_label);
-    codegen_statement(codegen_context, while_body)?;
+    let condition_idx = codegen_context.next_idx();
+    let condition_label = CodegenContext::label_from_idx(condition_idx);
+
+    writeln!(codegen_context.asm_buf, "# do while body {}", do_while_idx).unwrap();
     
+    enter_label(codegen_context, &body_label);
+    codegen_context.continue_label_idx = Some(condition_idx);
+    codegen_statement(codegen_context, while_body)?;
+    codegen_context.continue_label_idx = None;
+    
+    
+    enter_label(codegen_context, &condition_label);
     writeln!(codegen_context.asm_buf, "# do while condition {}", do_while_idx).unwrap();
     let condition_val = codegen_expr(codegen_context, condition)?;
     let condition_write_val = condition_val.clone().into_write_val(codegen_context);
@@ -749,8 +760,16 @@ fn codegen_for(codegen_context : &mut CodegenContext, init : &StatementAst, cond
     let end_label = codegen_context.next_label_str();
     writeln!(codegen_context.asm_buf, "\tjz {}", end_label).unwrap();
 
+    let change_idx = codegen_context.next_idx();
+    let change_label = CodegenContext::label_from_idx(change_idx);
+
     writeln!(codegen_context.asm_buf, "# for body {}", for_idx).unwrap();
+
+    codegen_context.continue_label_idx = Some(change_idx);
     codegen_statement(codegen_context, for_body)?;
+    codegen_context.continue_label_idx = None;
+
+    enter_label(codegen_context, &change_label);
 
     writeln!(codegen_context.asm_buf, "# for change {}", for_idx).unwrap();
 
@@ -779,6 +798,16 @@ fn codegen_goto(codegen_context : &mut CodegenContext, name : &str) -> Result<()
     Ok(())
 }
 
+fn codegen_continue(codegen_context : &mut CodegenContext) -> Result<(), CodegenError> {
+    let label_idx = match codegen_context.continue_label_idx {
+        Some(idx) => idx,
+        None => panic!("continue not in a loop"), // TODO : real error handling
+    };
+    let label_str = CodegenContext::label_from_idx(label_idx);
+    writeln!(codegen_context.asm_buf, "\tjmp {}", label_str).unwrap();
+    Ok(())
+}
+
 fn codegen_statement(codegen_context : &mut CodegenContext, ast : &StatementAst) -> Result<(), CodegenError> {
     match ast {
         StatementAst::Return(val) => codegen_return(codegen_context, val),
@@ -801,6 +830,10 @@ fn codegen_statement(codegen_context : &mut CodegenContext, ast : &StatementAst)
         }
         StatementAst::Goto { label_name } => {
             codegen_goto(codegen_context, label_name)?;
+            Ok(())
+        }
+        StatementAst::Continue => {
+            codegen_continue(codegen_context)?;
             Ok(())
         }
     }

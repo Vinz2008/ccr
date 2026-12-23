@@ -101,6 +101,7 @@ pub(crate) struct FloatsToEmit {
     hashmap : FxHashMap<u64, usize>,
 }
 
+// TODO : use ArrayString for these labels like for goto label
 const FLOAT_LABEL_PREFIX : &str = ".Ldouble";
 
 impl FloatsToEmit {
@@ -153,6 +154,8 @@ pub(crate) struct CodegenContext {
 
     pub need_neg_mask_double : bool,
     pub need_neg_mask_float : bool,
+
+    pub continue_label_idx : Option<u32>,
 }
 
 const fn init_used_regs() -> UsedRegs {
@@ -190,6 +193,8 @@ impl CodegenContext {
             floats_to_emit: FloatsToEmit::new(),
             need_neg_mask_float: false,
             need_neg_mask_double: false,
+            continue_label_idx: None,
+
         }
     }
 
