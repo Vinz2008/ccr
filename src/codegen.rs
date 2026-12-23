@@ -433,23 +433,23 @@ fn codegen_binop(codegen_context : &mut CodegenContext, lhs : &ExprAst, op : Bin
     let int_type = Type::Integer(Sign::Signed, IntegerType::Int);
     match op {
         BinaryOp::Cmp => {
-            emit_single_op_instr_write(codegen_context, "sete", &res_write_val.clone().into(), AsmType::Byte);
+            emit_single_op_instr_write(codegen_context, "sete", &res_write_val, AsmType::Byte);
             res_write_val = codegen_cast(codegen_context, res_write_val.into(), &char_type, &int_type).into_write_val(codegen_context);
         },
         BinaryOp::Lower => {
-            emit_single_op_instr_write(codegen_context, "setl", &res_write_val.clone().into(), AsmType::Byte);
+            emit_single_op_instr_write(codegen_context, "setl", &res_write_val, AsmType::Byte);
             res_write_val = codegen_cast(codegen_context, res_write_val.into(), &char_type, &int_type).into_write_val(codegen_context);
         }
         BinaryOp::Upper => {
-            emit_single_op_instr_write(codegen_context, "setg", &res_write_val.clone().into(), AsmType::Byte);
+            emit_single_op_instr_write(codegen_context, "setg", &res_write_val, AsmType::Byte);
             res_write_val = codegen_cast(codegen_context, res_write_val.into(), &char_type, &int_type).into_write_val(codegen_context);
         }
         BinaryOp::LowerEqual => {
-            emit_single_op_instr_write(codegen_context, "setle", &res_write_val.clone().into(), AsmType::Byte);
+            emit_single_op_instr_write(codegen_context, "setle", &res_write_val, AsmType::Byte);
             res_write_val = codegen_cast(codegen_context, res_write_val.into(), &char_type, &int_type).into_write_val(codegen_context);
         }
         BinaryOp::UpperEqual => {
-            emit_single_op_instr_write(codegen_context, "setge", &res_write_val.clone().into(), AsmType::Byte);
+            emit_single_op_instr_write(codegen_context, "setge", &res_write_val, AsmType::Byte);
             res_write_val = codegen_cast(codegen_context, res_write_val.into(), &char_type, &int_type).into_write_val(codegen_context);
         }
         _ => {},
@@ -492,22 +492,21 @@ fn codegen_infix(codegen_context : &mut CodegenContext, op : Operator, val : &Ex
 
     let reg_type = asm_type_from_type(expr_type);
 
-    let val = write_val.clone().into();
     match op {
         Operator::Minus => {
             let instruction = match reg_type {
                 AsmType::Single | AsmType::Double => return Ok(codegen_neg_float(codegen_context, write_val, reg_type)),
                 _ => "neg",
             };
-            emit_single_op_instr_write(codegen_context, instruction, &val, reg_type);
+            emit_single_op_instr_write(codegen_context, instruction, &write_val, reg_type);
         }
         Operator::BitwiseNot => {
-            emit_single_op_instr_write(codegen_context, "not", &val, reg_type);
+            emit_single_op_instr_write(codegen_context, "not", &write_val, reg_type);
         }
         _ => unreachable!(), 
     }
 
-    Ok(val.into())
+    Ok(write_val.into())
 }
 
 fn codegen_postfix(codegen_context : &mut CodegenContext, val : &ExprAst, op : PostfixOp, expr_type : &Type) -> Result<Value, CodegenError> {

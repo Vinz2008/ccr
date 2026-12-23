@@ -279,7 +279,7 @@ fn cast_variadic_args(codegen_context : &mut CodegenContext, arg : &mut Value, a
     }
 }
 
-fn move_args_into_regs(codegen_context : &mut CodegenContext, args_layout : &ArgsLayout, args_values : &mut [Value], proto_args_types : &[Type], args_types : &[Type], proto_args_asm_types : &[AsmType], args_asm_types : &[AsmType], is_variadic : bool){
+fn move_args_into_regs(codegen_context : &mut CodegenContext, args_layout : &ArgsLayout, args_values : &mut [Value], proto_args_types : &[Type], args_types : &[Type], args_asm_types : &[AsmType], is_variadic : bool){
     //let arg_reg_iter = ArgRegIter::new(args_types.to_vec());
     for (arg_idx, (arg, &arg_storage)) in args_values.iter_mut().zip(&args_layout.arg_storages).enumerate() {
         let arg_asm_type = if is_variadic && arg_idx >= proto_args_types.len() {
@@ -287,7 +287,7 @@ fn move_args_into_regs(codegen_context : &mut CodegenContext, args_layout : &Arg
             cast_variadic_args(codegen_context, arg, &args_types[arg_idx], args_asm_types[arg_idx])
         } else {
             *arg = codegen_cast(codegen_context, arg.clone(), &args_types[arg_idx], &proto_args_types[arg_idx]);
-            proto_args_asm_types[arg_idx]
+            asm_type_from_type(&proto_args_types[arg_idx])
         };
         match arg_storage {
             ArgStorage::IntReg(_) | ArgStorage::FloatReg(_) => {
@@ -315,7 +315,6 @@ pub(crate) fn codegen_function_call(codegen_context : &mut CodegenContext, fun :
     let proto_fun_type = get_function_type(&expr_type)?;
     let is_variadic = proto_fun_type.is_variadic;
     let proto_args_types = proto_fun_type.args_type;
-    let proto_args_asm_types = proto_args_types.iter().map(asm_type_from_type).collect::<Box<_>>();
 
     let args_layout = ArgsLayout::new(&args_types);
     
@@ -328,7 +327,7 @@ pub(crate) fn codegen_function_call(codegen_context : &mut CodegenContext, fun :
         args_values[pos] = Value::IntReg(replacement_reg);
     }
 
-    move_args_into_regs(codegen_context, &args_layout, &mut args_values, &proto_args_types, &args_types, &proto_args_asm_types, &args_asm_types, is_variadic);
+    move_args_into_regs(codegen_context, &args_layout, &mut args_values, &proto_args_types, &args_types, &args_asm_types, is_variadic);
 
     if proto_fun_type.is_variadic {
         emit_mov(codegen_context, &WriteVal::IntReg(IntReg::Rax), Value::Constant(args_float_count as i64), AsmType::Dword);

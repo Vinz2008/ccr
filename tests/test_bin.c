@@ -1,3 +1,5 @@
+// TODO : add asserts in all of tests
+
 int main(){
     short a = 2;
     short b = 3;
