@@ -137,8 +137,6 @@ impl FloatsToEmit {
 pub(crate) struct CodegenContext {
     pub asm_buf : AsmBuf,
     pub value_buf : String,
-    /*pub used_regs : [bool; Reg::Count as usize], // TODO : better reg allocation
-    pub this_fun_used_regs : [bool; Reg::Count as usize],*/
     pub used_regs : UsedRegs,
     pub this_fun_used_regs : UsedRegs,
     pub vars : Vars,
