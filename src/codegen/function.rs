@@ -36,13 +36,6 @@ const ARG_FLOAT_REGS : &[FloatReg] = &[
 
 const MAX_FLOAT_ARGS : usize = ARG_FLOAT_REGS.len();
 
-fn float_arg_reg(idx : u8) -> FloatReg {
-    assert!(idx < FloatReg::Count as u8);
-    unsafe {
-        std::mem::transmute::<u8, FloatReg>(idx)
-    }
-}
-
 
 // TODO : do I need to add rsp ?
 const CALLEE_SAVED_REGS : &[IntReg] = &[
@@ -53,59 +46,55 @@ const CALLEE_SAVED_REGS : &[IntReg] = &[
     IntReg::R15
 ];
 
-struct ArgRegIter {
-    arg_types : Vec<Type>, // TODO : use a slice instead for performance reasons ?
-    current_arg_idx : usize,
-    arg_int_idx : u8,
-    arg_float_idx : u8,
-}
-
-enum ArgReg {
+#[derive(Clone, Copy)]
+enum ArgStorage {
     IntReg(IntReg),
     FloatReg(FloatReg),
+    // TODO
+    // Stack(u16), // idx in the stack
+    // TODO : two int regs for 128 bits structs ?
 }
 
-impl ArgRegIter {
-    fn new(arg_types : Vec<Type>) -> ArgRegIter {
-        ArgRegIter { 
-            arg_types, 
-            current_arg_idx: 0, 
-            arg_int_idx: 0, 
-            arg_float_idx: 0 
+struct ArgsLayout {
+    arg_storages : Vec<ArgStorage>,
+}
+
+// TODO : need to also handle the ret (for after returning structs, will change int args)
+
+impl ArgsLayout {
+    fn new(arg_types : &[Type]) -> ArgsLayout {
+        let mut arg_storages = Vec::new();
+        let mut arg_int_idx = 0;
+        let mut arg_float_idx = 0;
+        for arg_type in arg_types {
+            let arg_storage = match arg_type {
+                Type::Integer(_, _) | Type::Ptr(_) | Type::Function(_) => {
+                    let reg_arg = ARG_INT_REGS[arg_int_idx];
+                    arg_int_idx += 1;
+                    ArgStorage::IntReg(reg_arg)
+                },
+                Type::Float(_) => {
+                    let reg_arg = ARG_FLOAT_REGS[arg_float_idx];
+                    arg_float_idx += 1;
+                    ArgStorage::FloatReg(reg_arg)
+                },
+                Type::Void => panic!("can't have void arg"), // TODO : better error handling (need to check before hand to have real error handling)
+            };
+            arg_storages.push(arg_storage);
+        }
+
+        ArgsLayout {
+            arg_storages,
         }
     }
 }
 
-impl Iterator for ArgRegIter {
-    type Item = ArgReg;
-
-    fn next(&mut self) -> Option<Self::Item> {
-        if self.current_arg_idx == self.arg_types.len(){
-            return None;
-        }
-        let arg_reg = match &self.arg_types[self.current_arg_idx] {
-            Type::Integer(_, _) | Type::Ptr(_) | Type::Function(_) => {
-                let reg_arg = ARG_INT_REGS[self.arg_int_idx as usize];
-                self.arg_int_idx += 1;
-                ArgReg::IntReg(reg_arg)
-            },
-            Type::Float(_) => {
-                let reg_arg = float_arg_reg(self.arg_float_idx);
-                self.arg_float_idx += 1;
-                ArgReg::FloatReg(reg_arg)
-            },
-            Type::Void => return None, // TODO : better error handling (need to check before hand to have real error handling)
-        };
-        self.current_arg_idx += 1;
-        Some(arg_reg)
-    }
-}
-
-impl From<ArgReg> for Value {
-    fn from(value: ArgReg) -> Self {
+// TODO : after adding other types, might need to replace it with try_into
+impl From<ArgStorage> for Value {
+    fn from(value: ArgStorage) -> Self {
         match value {
-            ArgReg::FloatReg(f) => Value::FloatReg(f),
-            ArgReg::IntReg(i) => Value::IntReg(i),
+            ArgStorage::IntReg(reg) => Value::IntReg(reg),
+            ArgStorage::FloatReg(reg) => Value::FloatReg(reg),
         }
     }
 }
@@ -136,14 +125,18 @@ pub(crate) fn codegen_function(codegen_context : &mut CodegenContext, name : &st
         });
     }
 
-    let arg_types = args.iter().map(|a| &a.arg_type).cloned().collect();
-    let arg_regs_iter = ArgRegIter::new(arg_types);
-    for (arg_idx, arg_reg) in arg_regs_iter.enumerate() {
+    let arg_types = args.iter().map(|a| &a.arg_type).cloned().collect::<Vec<_>>();
+    let args_layout = ArgsLayout::new(&arg_types);
+    
+    for (arg_idx, &arg_storage) in args_layout.arg_storages.iter().enumerate() {
         let arg_type = &args[arg_idx].arg_type;
         let mov_type = asm_type_from_type(arg_type);
         let reg_stack_offset = stack_offsets[arg_idx];
         let mem_addr = mem_addr_from_stack_off(reg_stack_offset);
-        emit_mov(codegen_context, &WriteVal::Mem(mem_addr), arg_reg.into(), mov_type);
+        match arg_storage {
+            ArgStorage::IntReg(_) | ArgStorage::FloatReg(_) => emit_mov(codegen_context, &WriteVal::Mem(mem_addr), arg_storage.into(), mov_type)
+            // TODO : other cases
+        }
     }
 
 
@@ -245,26 +238,25 @@ fn codegen_indirect_call(codegen_context : &mut CodegenContext, fun : &ExprAst) 
 
 // TODO : improve this code
 
-fn save_args_regs_alread_used(codegen_context : &mut CodegenContext, args_values : &mut [Value], args_types : Vec<Type>, args_asm_types : &[AsmType]){
+fn save_args_regs_alread_used(codegen_context : &mut CodegenContext, args_layout : &ArgsLayout, args_values : &mut [Value], args_types : Vec<Type>, args_asm_types : &[AsmType]){
     // TODO : make used the args regs ? to not have to move them then ?
-    let mut arg_reg_iter = ArgRegIter::new(args_types);
-    while let Some(reg) = arg_reg_iter.next() {
-        match reg {
-            ArgReg::IntReg(int_reg) => {
+
+    for (arg_idx, &arg_storage) in args_layout.arg_storages.iter().enumerate() {
+        match arg_storage {
+            ArgStorage::IntReg(int_reg) => {
                 if let Some(pos) = args_values.iter().position(|e| e == &Value::IntReg(int_reg)){
-                    if pos == arg_reg_iter.current_arg_idx {
+                    if pos == arg_idx {
                         continue;
                     }
-                    // TODO : shouldn't I just push them on the stack instead ? (would lower register pressure)
                     let replacement_reg = codegen_context.next_int_reg().unwrap();
                     emit_mov(codegen_context, &WriteVal::IntReg(replacement_reg), Value::IntReg(int_reg), args_asm_types[pos]);
                     args_values[pos] = Value::IntReg(replacement_reg);
                     codegen_context.unused_value(Value::IntReg(int_reg));
                 }
-            }
-            ArgReg::FloatReg(float_reg) => {
+            },
+            ArgStorage::FloatReg(float_reg) => {
                 if let Some(pos) = args_values.iter().position(|e| e == &Value::FloatReg(float_reg)){
-                    if pos == arg_reg_iter.current_arg_idx {
+                    if pos == arg_idx {
                         continue;
                     }
                     let replacement_reg = codegen_context.next_float_reg().unwrap();
@@ -272,9 +264,8 @@ fn save_args_regs_alread_used(codegen_context : &mut CodegenContext, args_values
                     args_values[pos] = Value::FloatReg(replacement_reg);
                     codegen_context.unused_value(Value::FloatReg(float_reg));
                 }
-            }
+            },
         }
-        
     }
 }
 
@@ -288,9 +279,9 @@ fn cast_variadic_args(codegen_context : &mut CodegenContext, arg : &mut Value, a
     }
 }
 
-fn move_args_into_regs(codegen_context : &mut CodegenContext, args_values : &mut [Value], proto_args_types : &[Type], args_types : &[Type], proto_args_asm_types : &[AsmType], args_asm_types : &[AsmType], is_variadic : bool){
-    let arg_reg_iter = ArgRegIter::new(args_types.to_vec());
-    for (arg_idx, (arg, arg_reg)) in args_values.iter_mut().zip(arg_reg_iter).enumerate() {
+fn move_args_into_regs(codegen_context : &mut CodegenContext, args_layout : &ArgsLayout, args_values : &mut [Value], proto_args_types : &[Type], args_types : &[Type], proto_args_asm_types : &[AsmType], args_asm_types : &[AsmType], is_variadic : bool){
+    //let arg_reg_iter = ArgRegIter::new(args_types.to_vec());
+    for (arg_idx, (arg, &arg_storage)) in args_values.iter_mut().zip(&args_layout.arg_storages).enumerate() {
         let arg_asm_type = if is_variadic && arg_idx >= proto_args_types.len() {
             // TODO : extend types, for ex char becomes ints, etc (do the conversions necessary for the ABI/conventions)
             cast_variadic_args(codegen_context, arg, &args_types[arg_idx], args_asm_types[arg_idx])
@@ -298,9 +289,15 @@ fn move_args_into_regs(codegen_context : &mut CodegenContext, args_values : &mut
             *arg = codegen_cast(codegen_context, arg.clone(), &args_types[arg_idx], &proto_args_types[arg_idx]);
             proto_args_asm_types[arg_idx]
         };
-        let arg_reg_val : Value = arg_reg.into();
-        let arg_reg_write_val = arg_reg_val.as_write_val().unwrap();
-        emit_mov(codegen_context, &arg_reg_write_val, arg.clone(), arg_asm_type);
+        match arg_storage {
+            ArgStorage::IntReg(_) | ArgStorage::FloatReg(_) => {
+                let arg_reg_val : Value = arg_storage.into();
+                let arg_reg_write_val = arg_reg_val.as_write_val().unwrap();
+                emit_mov(codegen_context, &arg_reg_write_val, arg.clone(), arg_asm_type);
+            }
+            // TODO : others
+        }
+        
     }
 }
 
@@ -320,8 +317,9 @@ pub(crate) fn codegen_function_call(codegen_context : &mut CodegenContext, fun :
     let proto_args_types = proto_fun_type.args_type;
     let proto_args_asm_types = proto_args_types.iter().map(asm_type_from_type).collect::<Box<_>>();
 
-
-    save_args_regs_alread_used(codegen_context, &mut args_values, args_types.to_vec(), &args_asm_types);
+    let args_layout = ArgsLayout::new(&args_types);
+    
+    save_args_regs_alread_used(codegen_context, &args_layout, &mut args_values, args_types.to_vec(), &args_asm_types);
 
     // TODO : do something like this about reg for return in float (xmm0 ?)
     if let Some(pos) = args_values.iter().position(|e| e == &Value::IntReg(IntReg::Rax)){
@@ -330,7 +328,7 @@ pub(crate) fn codegen_function_call(codegen_context : &mut CodegenContext, fun :
         args_values[pos] = Value::IntReg(replacement_reg);
     }
 
-    move_args_into_regs(codegen_context, &mut args_values, &proto_args_types, &args_types, &proto_args_asm_types, &args_asm_types, is_variadic);
+    move_args_into_regs(codegen_context, &args_layout, &mut args_values, &proto_args_types, &args_types, &proto_args_asm_types, &args_asm_types, is_variadic);
 
     if proto_fun_type.is_variadic {
         emit_mov(codegen_context, &WriteVal::IntReg(IntReg::Rax), Value::Constant(args_float_count as i64), AsmType::Dword);
