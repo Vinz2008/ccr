@@ -59,6 +59,43 @@ impl Vars {
     }
 }
 
+// TODO : remove this after having the real string interner ?
+pub(crate) struct StrsToEmit {
+    // TODO : replace the two Box with a Rc ? (benchmark it)
+    strs : Vec<Box<str>>, // TODO : deduplicate the strings ? (but need to keep the order for the indexes, so either use a ordered hash map, or use a hash map with also the vec)
+    hashmap : FxHashMap<Box<str>, usize>,
+}
+
+impl StrsToEmit {
+    fn new() -> StrsToEmit {
+        StrsToEmit { 
+            strs: Vec::new(), 
+            hashmap: FxHashMap::default(),
+        }
+    }
+
+    pub(crate) fn push(&mut self, str : Box<str>) -> String {
+        let str_idx = match self.hashmap.entry(str.clone()){
+            Entry::Occupied(entry) => *entry.get(),
+            Entry::Vacant(entry) => {
+                let str_idx = self.strs.len();
+                self.strs.push(str);
+                entry.insert(str_idx);
+                str_idx
+            }
+        };
+        format!(".Lstr{}", str_idx)
+    }
+
+    fn is_empty(&self) -> bool {
+        self.strs.is_empty()
+    }
+
+    fn iter(&self) -> slice::Iter<'_, Box<str>>{
+        self.strs.iter()
+    }
+}
+
 pub(crate) struct FloatsToEmit {
     floats : Vec<f64>,
     hashmap : FxHashMap<u64, usize>,
@@ -75,13 +112,14 @@ impl FloatsToEmit {
     }
 
     pub(crate) fn push(&mut self, f : f64) -> String {
-        let float_idx = if let Some(idx) = self.hashmap.get(&f.to_bits()){
-            *idx
-        } else {
-            let float_idx = self.floats.len();
-            self.floats.push(f);
-            self.hashmap.insert(f.to_bits(), float_idx);
-            float_idx
+        let float_idx = match self.hashmap.entry(f.to_bits()){
+            Entry::Occupied(entry) => *entry.get(),
+            Entry::Vacant(entry) => {
+                let float_idx = self.floats.len();
+                self.floats.push(f);
+                entry.insert(float_idx);
+                float_idx
+            }
         };
         
         format!("{}{}", FLOAT_LABEL_PREFIX, float_idx)
@@ -111,8 +149,7 @@ pub(crate) struct CodegenContext {
     pub current_fun_return_type : Type,
     next_idx : u32,
     scopes : Vec<Scope>,
-    str_idx : u32,
-    pub strs_to_emit : Vec<Box<str>>, // TODO : deduplicate the strings ? (but need to keep the order for the indexes, so either use a ordered hash map, or use a hash map with also the vec)
+    pub strs_to_emit : StrsToEmit,
     pub floats_to_emit : FloatsToEmit,
     pub goto_labels : FxHashMap<Box<str>, u32>,
 
@@ -150,8 +187,7 @@ impl CodegenContext {
             current_fun_name: None,
             current_fun_return_type: Type::Integer(Sign::Signed, IntegerType::Int), // unused value
             next_idx: 0,
-            strs_to_emit: Vec::new(),
-            str_idx: 0,
+            strs_to_emit: StrsToEmit::new(),
             goto_labels: FxHashMap::default(),
             floats_to_emit: FloatsToEmit::new(),
             need_neg_mask_float: false,
@@ -198,12 +234,6 @@ impl CodegenContext {
     pub(crate) fn next_idx(&mut self) -> u32 {
         let next = self.next_idx;
         self.next_idx += 1;
-        next
-    }
-
-    pub(crate) fn next_str_idx(&mut self) -> u32 {
-        let next = self.str_idx;
-        self.str_idx += 1;
         next
     }
 

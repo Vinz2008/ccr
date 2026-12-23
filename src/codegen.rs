@@ -562,9 +562,8 @@ fn generate_string_const(codegen_context : &mut CodegenContext, str : &str) -> S
             _ => unescaped_str.push(c),
         }
     }
-    codegen_context.strs_to_emit.push(Box::from(unescaped_str.as_str()));
-    let label_str = format!(".Lstr{}", codegen_context.next_str_idx());
-    label_str
+
+    codegen_context.strs_to_emit.push(Box::from(unescaped_str.as_str()))
 }
 
 fn codegen_string(codegen_context : &mut CodegenContext, str : &str) -> Value {
