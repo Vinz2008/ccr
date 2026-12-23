@@ -62,7 +62,7 @@ impl Vars {
 // TODO : remove this after having the real string interner ?
 pub(crate) struct StrsToEmit {
     // TODO : replace the two Box with a Rc ? (benchmark it)
-    strs : Vec<Box<str>>, // TODO : deduplicate the strings ? (but need to keep the order for the indexes, so either use a ordered hash map, or use a hash map with also the vec)
+    strs : Vec<Box<str>>,
     hashmap : FxHashMap<Box<str>, usize>,
 }
 
