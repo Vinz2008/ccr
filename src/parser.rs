@@ -166,6 +166,7 @@ pub(crate) enum StatementAst {
         label_name : Box<str>,
     },
     Continue,
+    Break,
 }
 
 #[derive(Debug)]
@@ -723,6 +724,10 @@ fn parse_statement(context : &mut ParserContext) -> Result<StatementAst, ParserE
         Token::Continue => {
             pass_token(&mut context.tokens)?;
             StatementAst::Continue
+        }
+        Token::Break => {
+            pass_token(&mut context.tokens)?;
+            StatementAst::Break
         }
         Token::Goto => {
             parse_goto(&mut context.tokens)?

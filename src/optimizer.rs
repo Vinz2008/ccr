@@ -234,7 +234,7 @@ fn optimize_statement(statement : &mut StatementAst) -> StatementChange {
             }
             *body = body_vec.into_boxed_slice();
         }
-        StatementAst::Label { .. } | StatementAst::Goto { .. } | StatementAst::Continue => {}
+        StatementAst::Label { .. } | StatementAst::Goto { .. } | StatementAst::Continue | StatementAst::Break => {}
     }
     StatementChange::DoNothing
 }

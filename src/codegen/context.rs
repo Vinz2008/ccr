@@ -156,6 +156,7 @@ pub(crate) struct CodegenContext {
     pub need_neg_mask_float : bool,
 
     pub continue_label_idx : Option<u32>,
+    pub break_label_idx : Option<u32>,
 }
 
 const fn init_used_regs() -> UsedRegs {
@@ -194,7 +195,7 @@ impl CodegenContext {
             need_neg_mask_float: false,
             need_neg_mask_double: false,
             continue_label_idx: None,
-
+            break_label_idx: None,
         }
     }
 
