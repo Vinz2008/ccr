@@ -185,7 +185,7 @@ fn codegen_cast(codegen_context : &mut CodegenContext, val : Value, from : &Type
     }
 }
 
-fn codegen_div(codegen_context : &mut CodegenContext, lhs_value : Value, rhs_value : Value, div_type : AsmType, sign : Sign, res_reg : IntReg, other_reg : IntReg) -> Value {
+fn codegen_int_div(codegen_context : &mut CodegenContext, lhs_value : Value, rhs_value : Value, div_type : AsmType, sign : Sign, res_reg : IntReg, other_reg : IntReg) -> Value {
     // TODO : can I optimize this ?
     let should_save_other_reg = codegen_context.used_regs.used_int_regs[other_reg as usize] && !matches!(lhs_value, Value::IntReg(r) if r == other_reg) && !matches!(rhs_value, Value::IntReg(r) if r == other_reg);
     if should_save_other_reg {
@@ -361,18 +361,14 @@ fn codegen_binop(codegen_context : &mut CodegenContext, lhs : &ExprAst, op : Bin
         }
     }
 
-    if op == BinaryOp::Div || op == BinaryOp::Rem {
-        // TODO : division float
-        if matches!(reg_type, AsmType::Single | AsmType::Double) {
-            todo!()
-        }
+    if (op == BinaryOp::Div || op == BinaryOp::Rem) && !matches!(reg_type, AsmType::Single | AsmType::Double) {
         let (sign, _) = expr_type.as_integer_type().expect("expected an integer type"); // TODO : better error handling
         let (res_reg, other_reg) = match op {
             BinaryOp::Div => (IntReg::Rax, IntReg::Rdx),
             BinaryOp::Rem => (IntReg::Rdx, IntReg::Rax), 
             _ => unreachable!(),
         };
-        return Ok(codegen_div(codegen_context, lhs_val, rhs_val, reg_type, sign, res_reg, other_reg));
+        return Ok(codegen_int_div(codegen_context, lhs_val, rhs_val, reg_type, sign, res_reg, other_reg));
     }
 
     // TODO : binops float
@@ -396,6 +392,8 @@ fn codegen_binop(codegen_context : &mut CodegenContext, lhs : &ExprAst, op : Bin
                 Sign::Unsigned => "mul",
             }
         },
+        (BinaryOp::Div, AsmType::Single) => "divss",
+        (BinaryOp::Div, AsmType::Double) => "divsd",
         (BinaryOp::Cmp | BinaryOp::NotEq | BinaryOp::Lower | BinaryOp::Upper | BinaryOp::LowerEqual | BinaryOp::UpperEqual, _) => "cmp",
         (BinaryOp::Equal | BinaryOp::Div | BinaryOp::Rem | BinaryOp::LogicalAnd | BinaryOp::LogicalOr, _) => unreachable!(),
     };
