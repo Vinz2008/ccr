@@ -1,4 +1,4 @@
-use crate::{codegen::{Vars, type_size}, parser::{BinaryOp, ExprAst}};
+use crate::{codegen::{Vars, type_layout}, parser::{BinaryOp, ExprAst}};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct FunctionType {
@@ -74,15 +74,15 @@ fn get_binop_type(lhs : &ExprAst, binop : BinaryOp, rhs : &ExprAst, vars : &Vars
             let lhs_type = lhs.get_type(vars);
             let rhs_type = rhs.get_type(vars);
             // TODO : better type checking
-            let lhs_size = type_size(&lhs_type);
-            let rhs_size = type_size(&rhs_type);
+            let lhs_size = type_layout(&lhs_type).size;
+            let rhs_size = type_layout(&rhs_type).size;
             let (max_type, max_type_size) = if rhs_size > lhs_size{
                 (rhs_type, rhs_size)
             } else {
                 (lhs_type, lhs_size)
             };
             let int_type = Type::Integer(Sign::Signed, IntegerType::Int);
-            if type_size(&int_type) > max_type_size {
+            if type_layout(&int_type).size > max_type_size {
                 int_type
             } else {
                 max_type

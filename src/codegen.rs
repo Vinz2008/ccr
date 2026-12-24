@@ -4,7 +4,7 @@ use rustc_hash::FxHashSet;
 
 use crate::{codegen::{context::CodegenContext, function::{codegen_func_proto, codegen_function, codegen_function_call}, regs::IntReg, utils::{AsmType, asm_type_from_type, emit_binary_instr, emit_mov, emit_single_op_instr, emit_single_op_instr_write, enter_label, mem_addr_from_stack_off}, values::{MemAddr, Offset, Value, WriteVal}}, lexer::Operator, optimizer::optimize_expr, parser::{BinaryOp, ExprAst, PostfixOp, SizeofArg, StatementAst, TopLevelAst}, types::{FloatKind, IntegerType, Sign, Type}};
 
-pub(crate) use crate::codegen::{utils::type_size, context::Vars};
+pub(crate) use crate::codegen::{utils::type_layout, context::Vars};
 
 // TODO : add a flag to add comments like "# start of codegen [AST NODE] [INFOS]"
 
@@ -121,9 +121,9 @@ fn codegen_assign(codegen_context : &mut CodegenContext, lhs : &ExprAst, rhs : &
 fn codegen_cast_int_to_int(codegen_context : &mut CodegenContext, val : Value, from_sign : Sign, from : IntegerType, to_sign : Sign, to : IntegerType) -> Value {
     // TODO : handle the sign (need to change the instruction depending on it)
     let from_type = Type::Integer(from_sign, from);
-    let from_size = type_size(&from_type);
+    let from_size = type_layout(&from_type).size;
     let to_type = Type::Integer(to_sign, to);
-    let to_size = type_size(&to_type);
+    let to_size = type_layout(&to_type).size;
     if to_size <= from_size {
         return val;
     }
@@ -609,9 +609,9 @@ fn codegen_string(codegen_context : &mut CodegenContext, str : &str) -> Value {
 
 fn codegen_sizeof(codegen_context : &CodegenContext, sizeof_arg : &SizeofArg) -> Value {
     let type_size = match sizeof_arg {
-        SizeofArg::Type(t) => type_size(t),
+        SizeofArg::Type(t) => type_layout(t).size,
         SizeofArg::Expr(e) => {
-            type_size(&e.get_type(&codegen_context.vars))
+            type_layout(&e.get_type(&codegen_context.vars)).size
         }
     };
     Value::Constant(type_size as i64)
@@ -661,8 +661,8 @@ fn codegen_return(codegen_context : &mut CodegenContext, val : &ExprAst) -> Resu
 fn codegen_var_decl(codegen_context : &mut CodegenContext, name : &str, var_type : &Type, init : Option<&ExprAst>) -> Result<(), CodegenError> {
     // TODO : add real scopes support (to reuse stack vars)
     
-    let type_size = type_size(var_type);
-    let stack_offset = codegen_context.get_var_stack_offset(type_size);
+    let type_layout = type_layout(var_type);
+    let stack_offset = codegen_context.get_var_stack_offset(type_layout);
     codegen_context.add_local_var(Box::from(name), Var { 
         var_type: var_type.clone(),
         storage: VarStorage::StackOff(stack_offset),
@@ -925,9 +925,8 @@ fn codegen_global_var_init(codegen_context : &mut CodegenContext, cloned_init : 
 }
 
 fn codegen_global_var(codegen_context : &mut CodegenContext, name : &str, var_type : &Type, init : Option<&ExprAst>) -> Result<(), CodegenError> {
-    writeln!(codegen_context.asm_buf, "\t.data").unwrap();
     writeln!(codegen_context.asm_buf, "\t.global {}", name).unwrap();
-    writeln!(codegen_context.asm_buf, "{}:", name).unwrap();
+    
 
     let var = Var { 
         var_type: var_type.clone(), 
@@ -938,12 +937,16 @@ fn codegen_global_var(codegen_context : &mut CodegenContext, name : &str, var_ty
     let init = match init {
         Some(init) => init,
         None => {
-            // TODO : just zero
-            let var_size = type_size(var_type);
-            writeln!(codegen_context.asm_buf, "\t.zero {}", var_size).unwrap();
+            writeln!(codegen_context.asm_buf, "\t.bss").unwrap();
+            writeln!(codegen_context.asm_buf, "{}:", name).unwrap();
+            // TODO : also align this
+            let var_layout = type_layout(var_type);
+            writeln!(codegen_context.asm_buf, "\t.zero {}", var_layout.size).unwrap();
             return Ok(());
         }
     };
+    writeln!(codegen_context.asm_buf, "\t.data").unwrap();
+    writeln!(codegen_context.asm_buf, "{}:", name).unwrap();
     let mut cloned_init = init.clone();
     optimize_expr(&mut cloned_init); // binop, infix, etc will be handled here
     codegen_global_var_init(codegen_context, cloned_init, var_type);

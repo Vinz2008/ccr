@@ -4,7 +4,7 @@ use std::{collections::hash_map::Entry, fmt::Write as _};
 use arrayvec::ArrayString;
 use rustc_hash::FxHashMap;
 
-use crate::{codegen::{CodegenError, Scope, Var, asm_buf::AsmBuf, regs::{FloatReg, IntReg}, values::Value}, types::{IntegerType, Sign, Type}};
+use crate::{codegen::{CodegenError, Scope, Var, asm_buf::AsmBuf, regs::{FloatReg, IntReg}, utils::TypeLayout, values::Value}, types::{IntegerType, Sign, Type}};
 
 pub(crate) struct UsedRegs {
     pub used_int_regs : [bool; IntReg::Count as usize],
@@ -267,8 +267,10 @@ impl CodegenContext {
     }
 
     // TODO : align the stack offset to the alignement of the type
-    pub(crate) fn get_var_stack_offset(&mut self, size : u32) -> u32 {
-        self.current_stack_offset += size;
+    pub(crate) fn get_var_stack_offset(&mut self, layout : TypeLayout) -> u32 {
+        self.current_stack_offset += layout.size;
+        self.current_stack_offset = self.current_stack_offset.next_multiple_of(layout.align);
+
         if self.current_stack_offset > self.max_stack_offset {
             self.max_stack_offset = self.current_stack_offset;
         }

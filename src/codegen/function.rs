@@ -1,6 +1,6 @@
 use arrayvec::ArrayVec;
 
-use crate::{codegen::{AsmType, CodegenError, RET_LABEL_PREFIX, Var, VarStorage, asm_type_from_type, codegen_cast, codegen_expr, codegen_statement, context::CodegenContext, emit_binary_instr, emit_mov, emit_single_op_instr_write, mem_addr_from_stack_off, regs::{FloatReg, IntReg}, type_size, utils::emit_single_op_instr, values::{Value, WriteVal}}, parser::{Arg, ExprAst, StatementAst}, types::{FloatKind, FunctionType, Type}};
+use crate::{codegen::{AsmType, CodegenError, RET_LABEL_PREFIX, Var, VarStorage, asm_type_from_type, codegen_cast, codegen_expr, codegen_statement, context::CodegenContext, emit_binary_instr, emit_mov, emit_single_op_instr_write, mem_addr_from_stack_off, regs::{FloatReg, IntReg}, type_layout, utils::emit_single_op_instr, values::{Value, WriteVal}}, parser::{Arg, ExprAst, StatementAst}, types::{FloatKind, FunctionType, Type}};
 
 use std::fmt::Write as _;
 
@@ -116,8 +116,8 @@ pub(crate) fn codegen_function(codegen_context : &mut CodegenContext, name : &st
     // TODO : replace this vec with a smallvec ? (after removing maximum of args)
     let mut stack_offsets = ArrayVec::<u32, 6>::new();
     for arg in args {
-        let var_size = type_size(&arg.arg_type);
-        let stack_offset = codegen_context.get_var_stack_offset(var_size);
+        let var_layout = type_layout(&arg.arg_type);
+        let stack_offset = codegen_context.get_var_stack_offset(var_layout);
         stack_offsets.push(stack_offset);
         codegen_context.vars.local_vars.insert(arg.name.clone(), Var { 
             var_type: arg.arg_type.clone(),

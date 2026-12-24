@@ -57,27 +57,40 @@ pub(crate) fn emit_mov(codegen_context : &mut CodegenContext, to : &WriteVal, mu
     emit_binary_instr(codegen_context, instruction, to, &from, reg_type);
 }
 
-fn type_size_integer(integer_type : IntegerType) -> u32 {
-    match integer_type {
+pub(crate) struct TypeLayout {
+    pub size : u32,
+    pub align : u32,
+}
+
+fn type_layout_integer(integer_type : IntegerType) -> TypeLayout {
+    let size = match integer_type {
         IntegerType::Char => 1,
         IntegerType::Short => 2,
         IntegerType::Int => 4,
         IntegerType::Long => 8,
+    };
+    TypeLayout { 
+        size, 
+        align: size, 
     }
 }
 
-fn type_size_float(f : FloatKind) -> u32 {
-    match f {
+fn type_layout_float(f : FloatKind) -> TypeLayout {
+    let size = match f {
         FloatKind::Float => 4,
         FloatKind::Double => 8,
+    };
+    TypeLayout { 
+        size, 
+        align: size,
     }
 }
 
-pub(crate) fn type_size(var_type : &Type) -> u32 {
+pub(crate) fn type_layout(var_type : &Type) -> TypeLayout {
     match var_type {
-        Type::Integer(_, integer_type) => type_size_integer(*integer_type),
-        Type::Float(f) => type_size_float(*f),
-        Type::Function(_) | Type::Ptr { .. } => 8,
+        Type::Integer(_, integer_type) => type_layout_integer(*integer_type),
+        Type::Float(f) => type_layout_float(*f),
+        Type::Function(_) | Type::Ptr { .. } => TypeLayout { size: 8, align: 8 },
         Type::Void => panic!("trying to get size of incomplete type : {:?}", var_type), // TODO : better error handling
     }
 }
