@@ -239,7 +239,13 @@ fn codegen_indirect_call(codegen_context : &mut CodegenContext, fun : &ExprAst) 
 // TODO : improve this code
 
 fn save_args_regs_alread_used(codegen_context : &mut CodegenContext, args_layout : &ArgsLayout, args_values : &mut [Value], args_asm_types : &[AsmType]){
-    // TODO : make used the args regs ? to not have to move them then ?
+    // make used the register args to not use them to store temporarily the values that are already in register args
+    for arg_storage in &args_layout.arg_storages {
+        match arg_storage {
+            ArgStorage::IntReg(int_reg) => codegen_context.mark_int_reg_as_used(*int_reg),
+            ArgStorage::FloatReg(float_reg) => codegen_context.mark_float_reg_as_used(*float_reg),
+        }
+    }
 
     for (arg_idx, &arg_storage) in args_layout.arg_storages.iter().enumerate() {
         match arg_storage {

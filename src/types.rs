@@ -99,6 +99,11 @@ fn get_postfix_type(val : &ExprAst, vars : &Vars) -> Type {
     val.get_type(vars)
 }
 
+// TODO : also check types (for ex in binops or if and else of ternary res)
+fn get_ternary_type(if_res : &ExprAst, vars : &Vars) -> Type {
+    if_res.get_type(vars)
+}
+
 fn get_function_call_type(fun : &ExprAst, vars : &Vars) -> Type {
     fun.get_type(vars).into_function_type().unwrap().ret_type
 }
@@ -112,12 +117,19 @@ impl ExprAst {
             ExprAst::Float(_) => Type::Float(FloatKind::Double),
             ExprAst::Char(_) => Type::Integer(Sign::Signed, IntegerType::Int),
             ExprAst::Sizeof(_) => Type::Integer(Sign::Unsigned, IntegerType::Long),
-            ExprAst::VarUse(ident) => vars.get_var(ident).ok().or_else(|| panic!("var not found : {}", ident)).unwrap().var_type.clone(), // TODO : better error handling (with a TypeError ?)
+            ExprAst::VarUse(ident) => {
+                match ident.as_ref() {
+                    "__func__" | "__PRETTY_FUNCTION__" => Type::Ptr(Box::new(Type::Integer(Sign::Signed, IntegerType::Char))),
+                    _ => vars.get_var(ident).ok().or_else(|| panic!("var not found : {}", ident)).unwrap().var_type.clone(),
+                }
+            }, // TODO : better error handling (with a TypeError ?)
             ExprAst::BinOp { lhs, op, rhs } => get_binop_type(lhs.as_ref(), *op, rhs.as_ref(), vars),
+            ExprAst::Ternary { cond: _, if_res, else_res: _ } => get_ternary_type(if_res, vars),
             ExprAst::InfixOp { op: _, val } => get_infix_type(val.as_ref(), vars),
             ExprAst::PostfixOp { val, op: _ } => get_postfix_type(val.as_ref(), vars),
             ExprAst::FunctionCall { fun, args: _ } => get_function_call_type(fun.as_ref(), vars),
             ExprAst::String(_) => Type::Ptr(Box::new(Type::Integer(Sign::Signed, IntegerType::Char))),
+            ExprAst::Cast { cast_type, expr: _ } => cast_type.clone(),
         }
     }
 }

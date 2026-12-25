@@ -29,7 +29,7 @@ mod messages;
 fn main() -> ExitCode {
     let options = parse_options();
     let contents = fs::read_to_string(&options.source_file).unwrap();
-    let preprocessed_contents = preprocess(&contents);
+    let preprocessed_contents = preprocess(&options.source_file, &contents);
     let tokens = match lex(&preprocessed_contents){
         Ok(tokens) => tokens,
         Err(mut e) => {

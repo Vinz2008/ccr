@@ -177,6 +177,7 @@ fn codegen_cast(codegen_context : &mut CodegenContext, val : Value, from : &Type
         (Type::Float(from_kind), Type::Float(to_kind)) => {
             codegen_cast_float_to_float(codegen_context, val, *from_kind, *to_kind)
         }
+        (_, Type::Void) => VOID_PLACEHOLDER_VAL,
         _ => todo!("(from, to) : ({:?}, {:?})", from, to), // TODO : real error handling
     }
 }
@@ -356,7 +357,15 @@ fn codegen_binop(codegen_context : &mut CodegenContext, lhs : &ExprAst, op : Bin
 
     // TODO : if types smaller than int (short or char), add a cast on the value to make them bigger (with movsx or movzx depending of signed or not)
 
-    let reg_type = asm_type_from_type(expr_type);
+    let mut reg_type = asm_type_from_type(expr_type);
+    match op {
+        BinaryOp::Cmp | BinaryOp::NotEq | BinaryOp::Lower
+        | BinaryOp::LowerEqual | BinaryOp::Upper | BinaryOp::UpperEqual => {
+            reg_type = asm_type_from_type(&lhs_type)
+        },
+        _ => {}
+    }
+
     if matches!(reg_type, AsmType::Single | AsmType::Double) {
         match (lhs_type, &mut lhs_val, rhs_type, &mut rhs_val) {
             (Type::Float(FloatKind::Float), float_val, Type::Float(FloatKind::Double), _)
@@ -539,7 +548,7 @@ fn codegen_postfix(codegen_context : &mut CodegenContext, val : &ExprAst, op : P
 
 fn codegen_var_use(codegen_context : &mut CodegenContext, var_name : &str) -> Result<Value, CodegenError> {
     match var_name {
-        "__func__" => {
+        "__func__" | "__PRETTY_FUNCTION__" => {
             let str = codegen_context.current_fun_name.as_ref().unwrap().clone();
             return Ok(codegen_string(codegen_context, str.as_ref()));
         },
@@ -617,6 +626,64 @@ fn codegen_sizeof(codegen_context : &CodegenContext, sizeof_arg : &SizeofArg) ->
     Value::Constant(type_size as i64)
 }
 
+const VOID_PLACEHOLDER_VAL : Value = Value::Constant(0); // if return void, return placeholder val, and it will never be used, so it can be anything
+
+fn codegen_ternary(codegen_context : &mut CodegenContext, cond : &ExprAst, if_res : &ExprAst, else_res : &ExprAst, ret_type : &Type) -> Result<Value, CodegenError> {
+    
+    // TODO : improve this after adding other types (structs, etc)
+    let res_write_val_and_type = match ret_type {
+        Type::Float(_) => {
+            let float_reg = WriteVal::FloatReg(codegen_context.next_float_reg().unwrap());
+            let ret_asm_type = asm_type_from_type(ret_type);
+            Some((float_reg, ret_asm_type))
+        },
+        // TODO : with patterns like this, do "t if t.is_int_like()" do instead
+        Type::Integer(_, _) | Type::Ptr(_) | Type::Function(_) => {
+            let int_reg = WriteVal::IntReg(codegen_context.next_int_reg().unwrap());
+            let ret_asm_type = asm_type_from_type(ret_type);
+            Some((int_reg, ret_asm_type))
+        },
+        Type::Void => None,
+    };
+
+    let condition_val = codegen_expr(codegen_context, cond)?;
+
+    let condition_write_val = condition_val.clone().into_write_val(codegen_context);
+    emit_binary_instr(codegen_context, "test", &condition_write_val, &condition_val, AsmType::Dword);
+    
+    let ternary_idx = codegen_context.next_idx();
+    let else_label = codegen_context.next_label_str();
+    writeln!(codegen_context.asm_buf, "\tjz {}", else_label).unwrap();
+    writeln!(codegen_context.asm_buf, "# ternary body {}", ternary_idx).unwrap();
+    let if_res = codegen_expr(codegen_context, if_res)?;
+
+    if let Some((res_write_val, ret_asm_type)) = &res_write_val_and_type {
+        emit_mov(codegen_context, res_write_val, if_res, *ret_asm_type);
+    }
+            
+    let end_label = codegen_context.next_label_str();
+    writeln!(codegen_context.asm_buf, "\tjmp {}", end_label).unwrap();
+            
+    writeln!(codegen_context.asm_buf, "# ternary else body {}", ternary_idx).unwrap();
+    enter_label(codegen_context, &else_label);
+
+    let else_res = codegen_expr(codegen_context, else_res)?;
+
+    if let Some((res_write_val, ret_asm_type)) = &res_write_val_and_type {
+        emit_mov(codegen_context, res_write_val, else_res, *ret_asm_type);
+    }
+
+    writeln!(codegen_context.asm_buf, "# after ternary {}", ternary_idx).unwrap();
+    enter_label(codegen_context, &end_label);
+    codegen_context.unused_value(condition_val);
+
+    let res_val = match res_write_val_and_type {
+        Some((res_write_val, _)) => res_write_val.into(),
+        None => VOID_PLACEHOLDER_VAL,
+    };
+    Ok(res_val)
+}
+
 fn codegen_expr(codegen_context : &mut CodegenContext, ast : &ExprAst) -> Result<Value, CodegenError> {
     let v = match ast {
         ExprAst::Number(nb) => codegen_number(*nb),
@@ -635,6 +702,15 @@ fn codegen_expr(codegen_context : &mut CodegenContext, ast : &ExprAst) -> Result
         ExprAst::PostfixOp { val, op } => {
             let expr_type = ast.get_type(&codegen_context.vars);
             codegen_postfix(codegen_context, val, *op, &expr_type)?
+        }
+        ExprAst::Ternary { cond, if_res, else_res } => {
+            let expr_type = ast.get_type(&codegen_context.vars);
+            codegen_ternary(codegen_context, cond, if_res, else_res, &expr_type)?
+        }
+        ExprAst::Cast { cast_type, expr } => {
+            let from_type = expr.get_type(&codegen_context.vars);
+            let val = codegen_expr(codegen_context, expr)?;
+            codegen_cast(codegen_context, val, &from_type, cast_type)
         }
         ExprAst::FunctionCall { fun, args } => {
             codegen_function_call(codegen_context, fun.as_ref(), args)?

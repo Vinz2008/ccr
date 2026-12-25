@@ -118,6 +118,11 @@ pub(crate) enum ExprAst {
         op : BinaryOp,
         rhs : Box<ExprAst>,
     },
+    Ternary {
+        cond : Box<ExprAst>,
+        if_res : Box<ExprAst>,
+        else_res : Box<ExprAst>,
+    },
     InfixOp {
         op : Operator,
         val : Box<ExprAst>,
@@ -133,6 +138,10 @@ pub(crate) enum ExprAst {
         args : Box<[ExprAst]>,
     },
     Sizeof(SizeofArg),
+    Cast {
+        cast_type : Type,
+        expr : Box<ExprAst>,
+    },
 }
 
 
@@ -384,9 +393,20 @@ fn parse_primary(context : &mut ParserContext) -> Result<ExprAst, ParserError> {
         Token::Identifier(ident) => parse_identifier(context, ident)?,
         Token::CharLit(c) => ExprAst::Char(c),
         Token::LeftParen => {
-            let expr = parse_expr(context)?;
-            eat_token!(&mut context.tokens, Token::RightParen);
-            expr
+            let next_tok = context.tokens.front().ok_or(ParserError::UnexpectedEof)?.clone();
+            if is_type_start(&next_tok, context){
+                let cast_type = parse_type(context)?;
+                eat_token!(&mut context.tokens, Token::RightParen);
+                let expr = parse_expr(context)?;
+                ExprAst::Cast {
+                    cast_type,
+                    expr: Box::new(expr),
+                }
+            } else {
+                let expr = parse_expr(context)?;
+                eat_token!(&mut context.tokens, Token::RightParen);
+                expr
+            }
         }
         Token::String(str) => ExprAst::String(str),
         _ => return Err(ParserError::UnexpectedTok(t)),
@@ -394,10 +414,23 @@ fn parse_primary(context : &mut ParserContext) -> Result<ExprAst, ParserError> {
     Ok(e)
 }
 
+fn parse_ternary(context : &mut ParserContext, condition : ExprAst) -> Result<ExprAst, ParserError> {
+    eat_token!(&mut context.tokens, Token::QuestionMark);
+    let if_res = parse_expr(context)?;
+    eat_token!(&mut context.tokens, Token::Colon);
+    let else_res = parse_expr(context)?;
+
+    Ok(ExprAst::Ternary { 
+        cond: Box::new(condition),
+        if_res: Box::new(if_res), 
+        else_res: Box::new(else_res),
+    })
+}
+
 fn parse_postfix_inner(context : &mut ParserContext, expr : ExprAst) -> Result<ExprAst, ParserError>{
     let e = match context.tokens.front(){
         Some(Token::LeftParen) => {
-            eat_token!(&mut context.tokens, Token::LeftParen);
+            pass_token(&mut context.tokens)?;
             let mut is_first = true;
             let mut args = Vec::new();
             while let Some(t) = context.tokens.front() && !matches!(t, Token::RightParen) {
@@ -412,6 +445,9 @@ fn parse_postfix_inner(context : &mut ParserContext, expr : ExprAst) -> Result<E
             eat_token!(&mut context.tokens, Token::RightParen);
             ExprAst::FunctionCall { fun: Box::new(expr), args: args.into_boxed_slice() }
         }
+        Some(Token::QuestionMark) => {
+            parse_ternary(context, expr)?
+        },
         Some(&Token::Operator(op)) => {
             let postfix_op = match op.try_into(){
                 Ok(op) => op,

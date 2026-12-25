@@ -1,6 +1,9 @@
 import os
 import subprocess
 import sys
+import re
+
+from yaspin import yaspin
 
 tests_dir = "./tests"
 
@@ -10,13 +13,20 @@ total_tests = 0
 passed_tests = 0
 
 ccr_additional_flags = {
-    "test_optimizer.c": "-O1",
+    re.compile("test_optimizer[0-9]*.c"): "-O1",
 }
 
 def has_crashed(return_code : int) -> bool:
     return return_code < 0
 
 # TODO : align all the checks and crosses (better printing)
+
+def lookup_additional_flags(test_file : str) -> (str | None):
+    for pat, val in ccr_additional_flags.items():
+        if pat.fullmatch(test_file):
+            return val
+    return None
+
 
 def run_test(test_file : str, should_fail : bool):
     global total_tests, passed_tests, is_release_mode
@@ -27,8 +37,10 @@ def run_test(test_file : str, should_fail : bool):
     total_tests += 1
     print(f"running {test_file} : ", end='', flush=True)
     flags = ""
-    if ccr_additional_flags.get(test_file) != None:
-        flags = ccr_additional_flags[test_file]
+    additional_flags = lookup_additional_flags(test_file)
+    if additional_flags != None:
+        flags = additional_flags
+    
     output_file = f"{tests_dir}/a.out"
     cmd = f"{ccr_path} {tests_dir}/{test_file} -o {output_file} {flags}"
     # TODO : also pipe stderr separately and only print it if error
@@ -55,21 +67,17 @@ def run_test(test_file : str, should_fail : bool):
         print("✅")
     else:
         print("❌")
-    # TODO : run the executable generated
 
-# TODO : rebuild the compiler
-
-# TODO : add progress bar/spinner
 def rebuild_compiler():
     global is_release_mode
-    print("building compiler")
     cmd = "cargo build"
     if is_release_mode:
         cmd += " --release"
-    pipe = subprocess.Popen(cmd, shell=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
-    out, _ = pipe.communicate()
-    if pipe.returncode != 0:
-        sys.exit(f"failed when building the compiler :\n {out.decode("utf-8", errors="replace")}")
+    with yaspin(text = "building compiler", color="blue") as sp:
+        pipe = subprocess.Popen(cmd, shell=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+        out, _ = pipe.communicate()
+        if pipe.returncode != 0:
+            sys.exit(f"failed when building the compiler :\n {out.decode("utf-8", errors="replace")}")
 
 for i in range(1, len(sys.argv)):
     arg = sys.argv[i]

@@ -74,6 +74,7 @@ pub(crate) enum Token {
     Comma, // ,
     Colon, // :
     ThreeDot, // ...
+    QuestionMark,
     Return,
     If,
     Else,
@@ -312,6 +313,7 @@ fn lex_identifier(context : &mut LexerContext) -> Result<(), LexerError>{
         "continue" => Token::Continue,
         "break" => Token::Break,
         "restrict" | "__restrict" => Token::Restrict,
+        "__extension__" => return Ok(()),
         "__attribute__" | "__attribute" => return pass_attribute(context),
         _ => Token::Identifier(identifier.into_boxed_str()),
     };
@@ -441,6 +443,7 @@ pub(crate) fn lex(s : &str) -> Result<VecDeque<Token>, LexerError> {
             ',' => single_char_tok(&mut lexer_context, Token::Comma),
             ':' => single_char_tok(&mut lexer_context, Token::Colon),
             ';' => single_char_tok(&mut lexer_context, Token::SemiColon),
+            '?' => single_char_tok(&mut lexer_context, Token::QuestionMark),
             '#' => lex_cpp_metadata(&mut lexer_context),
             '\'' => lex_char_lit(&mut lexer_context),
             '"' => lex_string(&mut lexer_context),

@@ -5,7 +5,13 @@ use crate::{lexer::Operator, options::OptLevel, parser::{BinaryOp, ExprAst, Stat
 // for statements like 1; to be removed
 fn expr_has_no_side_effects(e : &ExprAst) -> bool {
     match e {
-        ExprAst::BinOp { lhs: _, op, rhs: _ } => *op != BinaryOp::Equal, 
+        ExprAst::BinOp { lhs, op, rhs } => {
+            *op != BinaryOp::Equal && expr_has_no_side_effects(lhs) && expr_has_no_side_effects(rhs)
+        },
+        ExprAst::Ternary { cond, if_res, else_res } => {
+            expr_has_no_side_effects(cond) && expr_has_no_side_effects(if_res) && expr_has_no_side_effects(else_res)
+        }
+        ExprAst::Cast { cast_type: _, expr } => expr_has_no_side_effects(expr),
         ExprAst::Number(_) | ExprAst::Float(_) | ExprAst::Char(_) | ExprAst::VarUse(_) | ExprAst::String(_) | ExprAst::Sizeof(_) => true,
         ExprAst::FunctionCall { .. } | ExprAst::InfixOp { .. } | ExprAst::PostfixOp { .. } => false,
     }
@@ -121,9 +127,29 @@ pub(crate) fn optimize_expr(expr : &mut ExprAst){
             optimize_expr(val.as_mut());
         },
         ExprAst::VarUse(_) | ExprAst::String(_) => {},
+        ExprAst::Cast { cast_type: _, expr } => {
+            // TODO : should I remove the expr if cast is void ?
+            optimize_expr(expr);
+        }
         ExprAst::FunctionCall { fun: _, args } => {
             for arg in args {
                 optimize_expr(arg);
+            }
+        }
+        ExprAst::Ternary { cond, if_res, else_res } => {
+            optimize_expr(cond);
+            let b = get_const_bool(cond);
+            if let Some(b) = b {
+                if b {
+                    optimize_expr(if_res);
+                    *expr = if_res.as_ref().clone();
+                } else {
+                    optimize_expr(else_res);
+                    *expr = else_res.as_ref().clone();
+                }
+            } else {
+                optimize_expr(if_res);
+                optimize_expr(else_res);
             }
         }
         ExprAst::Sizeof(_) => {}, // TODO : should I in optimizations also replace the sizeof to help optimize cases like 5 * sizeof(int)
