@@ -2,6 +2,8 @@
 
 // TODO : add asserts in all of tests
 
+int printf(const char* format, ...);
+
 int main(){
     short a = 2;
     short b = 3;
@@ -9,10 +11,10 @@ int main(){
     assert(c == 5);
 
     short a_minus = -2;
-    short b_minus = -3;
-    int c_minus = a - b;
-    assert(c == -5);
-    
+    short b_minus = 3;
+    int c_minus = a_minus - b_minus;
+    assert(c_minus == -5);
+
     long a2 = 6;
     long b2 = 3;
     long c2 = a2 / b2;

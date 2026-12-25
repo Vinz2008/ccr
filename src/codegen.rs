@@ -119,7 +119,6 @@ fn codegen_assign(codegen_context : &mut CodegenContext, lhs : &ExprAst, rhs : &
 
 
 fn codegen_cast_int_to_int(codegen_context : &mut CodegenContext, val : Value, from_sign : Sign, from : IntegerType, to_sign : Sign, to : IntegerType) -> Value {
-    // TODO : handle the sign (need to change the instruction depending on it)
     let from_type = Type::Integer(from_sign, from);
     let from_size = type_layout(&from_type).size;
     let to_type = Type::Integer(to_sign, to);
@@ -353,6 +352,22 @@ fn codegen_binop(codegen_context : &mut CodegenContext, lhs : &ExprAst, op : Bin
     if let Value::Constant(nb) = rhs_val && nb > i32::MAX as i64 {
         // need this for if the immediate is bigger than 32 bits
         rhs_val = rhs_val.into_write_val(codegen_context).into();
+    }
+
+    match (op, expr_type) {
+        (BinaryOp::Plus | BinaryOp::Minus | BinaryOp::Mult | BinaryOp::Div, &Type::Integer(_, _)) => {
+            // TODO : instead of using just the lhs, use the biggest size of the two
+            let lhs_integer_type = match lhs_type {
+                Type::Integer(_, int_type) => int_type,
+                _ => unreachable!(),
+            };
+            if matches!(lhs_integer_type, IntegerType::Char | IntegerType::Short) {
+                let int_type = Type::Integer(Sign::Signed, IntegerType::Int);
+                lhs_val = codegen_cast(codegen_context, lhs_val, &lhs_type, &int_type);
+                rhs_val = codegen_cast(codegen_context, rhs_val, &rhs_type, &int_type);
+            }
+        }
+        _ => {}
     }
 
     // TODO : if types smaller than int (short or char), add a cast on the value to make them bigger (with movsx or movzx depending of signed or not)
