@@ -2,7 +2,7 @@ use std::{fmt::Write as _, fs::File, io::Write as _, mem, path::Path};
 
 use rustc_hash::FxHashSet;
 
-use crate::{codegen::{context::CodegenContext, function::{codegen_func_proto, codegen_function, codegen_function_call}, regs::IntReg, utils::{AsmType, asm_type_from_type, emit_binary_instr, emit_mov, emit_single_op_instr, emit_single_op_instr_write, enter_label, mem_addr_from_stack_off}, values::{MemAddr, Offset, Value, WriteVal}}, lexer::Operator, optimizer::optimize_expr, parser::{BinaryOp, ExprAst, PostfixOp, SizeofArg, StatementAst, TopLevelAst}, types::{FloatKind, IntegerType, Sign, Type}};
+use crate::{codegen::{context::CodegenContext, function::{codegen_func_proto, codegen_function, codegen_function_call}, memory::{get_mem_addr_from_expr, get_var_mem_addr, mem_addr_from_stack_off}, regs::IntReg, utils::{AsmType, asm_type_from_type, emit_binary_instr, emit_mov, emit_single_op_instr, emit_single_op_instr_write, enter_label}, values::{MemAddr, Offset, Value, WriteVal}}, lexer::Operator, optimizer::optimize_expr, parser::{BinaryOp, ExprAst, PostfixOp, SizeofArg, StatementAst, TopLevelAst}, types::{FloatKind, IntegerType, Sign, Type}};
 
 pub(crate) use crate::codegen::{utils::type_layout, context::Vars};
 
@@ -14,6 +14,7 @@ mod context;
 mod values;
 mod function;
 mod utils;
+mod memory;
 
 #[derive(Debug)]
 pub(crate) enum CodegenError {
@@ -79,25 +80,11 @@ fn codegen_char(c : char) -> Value {
     Value::Constant(c as i64)
 }
 
-fn get_var_mem_addr(var_name : &str, var : &Var) -> MemAddr {
-    match var.storage {
-        VarStorage::StackOff(stack_off) => mem_addr_from_stack_off(stack_off),
-        VarStorage::GlobalVar => {
-            MemAddr::Offset { reg: IntReg::Rip, off: Offset::Label(Box::from(var_name)) }
-        }, // TODO
-        VarStorage::Function => panic!(), // TODO : better error handling ?
-    }
-}
+// TODO : see in all functions if need &mut or & for CodegenContext
 
 fn codegen_assign(codegen_context : &mut CodegenContext, lhs : &ExprAst, rhs : &ExprAst, lvalue_type : &Type) -> Result<Value, CodegenError> {
     // TODO : instead of this, just use a function that will be used for & to get the addr of an expr ?
-    let mem_addr = match lhs {
-        ExprAst::VarUse(var_ident) => {
-            let var = codegen_context.get_var(var_ident.as_ref())?;
-            get_var_mem_addr(var_ident, var)
-        },
-        _ => panic!("lvalue not implemented : {:?}", lhs),
-    };
+    let mem_addr = get_mem_addr_from_expr(codegen_context, lhs)?;
     let rhs_type = rhs.get_type(&codegen_context.vars);
     let mut rhs = codegen_expr(codegen_context, rhs)?;
     rhs = codegen_cast(codegen_context, rhs, &rhs_type, lvalue_type);
@@ -503,7 +490,7 @@ fn codegen_neg_float(codegen_context : &mut CodegenContext, val : WriteVal, reg_
     val.into()
 }
 
-fn codegen_infix(codegen_context : &mut CodegenContext, op : Operator, val : &ExprAst, expr_type : &Type) -> Result<Value, CodegenError> {
+fn codegen_prefix(codegen_context : &mut CodegenContext, op : Operator, val : &ExprAst, expr_type : &Type) -> Result<Value, CodegenError> {
     match (op, val){
         (Operator::Minus, &ExprAst::Number(nb)) => {
             let nb : i64 = (-nb).try_into().unwrap();
@@ -512,36 +499,46 @@ fn codegen_infix(codegen_context : &mut CodegenContext, op : Operator, val : &Ex
         _ => {}
     }
 
-    let write_val = codegen_expr(codegen_context, val)?.into_write_val(codegen_context);
-
     let reg_type = asm_type_from_type(expr_type);
 
     match op {
         Operator::Minus => {
+            let write_val = codegen_expr(codegen_context, val)?.into_write_val(codegen_context);
             let instruction = match reg_type {
                 AsmType::Single | AsmType::Double => return Ok(codegen_neg_float(codegen_context, write_val, reg_type)),
                 _ => "neg",
             };
             emit_single_op_instr_write(codegen_context, instruction, &write_val, reg_type);
+            Ok(write_val.into())
         }
         Operator::BitwiseNot => {
+            let write_val = codegen_expr(codegen_context, val)?.into_write_val(codegen_context);
             emit_single_op_instr_write(codegen_context, "not", &write_val, reg_type);
+            Ok(write_val.into())
+        }
+        Operator::PlusPlus => {
+            let mem_addr = get_mem_addr_from_expr(codegen_context, val)?;
+            let reg = codegen_context.next_int_reg().unwrap();
+            emit_mov(codegen_context, &WriteVal::IntReg(reg), Value::Mem(mem_addr.clone()), reg_type);
+            emit_binary_instr(codegen_context, "add", &WriteVal::IntReg(reg), &Value::Constant(1), reg_type);
+            emit_mov(codegen_context, &WriteVal::Mem(mem_addr), Value::IntReg(reg), reg_type);
+            Ok(Value::IntReg(reg))
+        }
+        Operator::MinusMinus => {
+            let mem_addr = get_mem_addr_from_expr(codegen_context, val)?;
+            let reg = codegen_context.next_int_reg().unwrap();
+            emit_mov(codegen_context, &WriteVal::IntReg(reg), Value::Mem(mem_addr.clone()), reg_type);
+            emit_binary_instr(codegen_context, "sub", &WriteVal::IntReg(reg), &Value::Constant(1), reg_type);
+            emit_mov(codegen_context, &WriteVal::Mem(mem_addr), Value::IntReg(reg), reg_type);
+            Ok(Value::IntReg(reg))
         }
         _ => unreachable!(), 
     }
-
-    Ok(write_val.into())
 }
 
 fn codegen_postfix(codegen_context : &mut CodegenContext, val : &ExprAst, op : PostfixOp, expr_type : &Type) -> Result<Value, CodegenError> {
     // TODO : refactor this with the equal version of the code ?
-    let mem_addr = match val {
-        ExprAst::VarUse(var_ident) => {
-            let var = codegen_context.get_var(var_ident.as_ref())?;
-            get_var_mem_addr(var_ident, var)
-        },
-        _ => panic!("lvalue not implemented : {:?}", val),
-    };
+    let mem_addr = get_mem_addr_from_expr(codegen_context, val)?;
     let asm_type = asm_type_from_type(expr_type);
 
     let val = match op {
@@ -710,9 +707,9 @@ fn codegen_expr(codegen_context : &mut CodegenContext, ast : &ExprAst) -> Result
             let expr_type = ast.get_type(&codegen_context.vars);
             codegen_binop(codegen_context, lhs.as_ref(), *op, rhs.as_ref(), &expr_type)?
         },
-        ExprAst::InfixOp { op, val } => {
+        ExprAst::PreOp { op, val } => {
             let expr_type = ast.get_type(&codegen_context.vars);
-            codegen_infix(codegen_context, *op, val.as_ref(), &expr_type)?
+            codegen_prefix(codegen_context, *op, val.as_ref(), &expr_type)?
         }
         ExprAst::PostfixOp { val, op } => {
             let expr_type = ast.get_type(&codegen_context.vars);
@@ -1039,7 +1036,7 @@ fn codegen_global_var(codegen_context : &mut CodegenContext, name : &str, var_ty
     writeln!(codegen_context.asm_buf, "\t.data").unwrap();
     writeln!(codegen_context.asm_buf, "{}:", name).unwrap();
     let mut cloned_init = init.clone();
-    optimize_expr(&mut cloned_init); // binop, infix, etc will be handled here
+    optimize_expr(&mut cloned_init); // binop, prefix, etc will be handled here
     codegen_global_var_init(codegen_context, cloned_init, var_type);
 
     Ok(())

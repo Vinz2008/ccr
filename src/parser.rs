@@ -123,7 +123,7 @@ pub(crate) enum ExprAst {
         if_res : Box<ExprAst>,
         else_res : Box<ExprAst>,
     },
-    InfixOp {
+    PreOp {
         op : Operator,
         val : Box<ExprAst>,
     },
@@ -469,11 +469,11 @@ fn parse_postfix(context : &mut ParserContext) -> Result<ExprAst, ParserError> {
 fn parse_unary(context : &mut ParserContext) -> Result<ExprAst, ParserError> {
     if let Some(Token::Operator(op)) = context.tokens.front().cloned() {
         match op {
-            Operator::Minus | Operator::BitwiseNot => pass_token(&mut context.tokens)?,
+            Operator::Minus | Operator::BitwiseNot | Operator::PlusPlus | Operator::MinusMinus => pass_token(&mut context.tokens)?,
             _ => return Err(ParserError::WrongUnaryOp(op)),
         };
         let expr = parse_postfix(context)?;
-        Ok(ExprAst::InfixOp { op, val: Box::new(expr) })
+        Ok(ExprAst::PreOp { op, val: Box::new(expr) })
     } else {
         parse_postfix(context)
     }

@@ -91,7 +91,7 @@ fn get_binop_type(lhs : &ExprAst, binop : BinaryOp, rhs : &ExprAst, vars : &Vars
     }
 }
 
-fn get_infix_type(val : &ExprAst, vars : &Vars) -> Type {
+fn get_prefix_type(val : &ExprAst, vars : &Vars) -> Type {
     val.get_type(vars)
 }
 
@@ -125,7 +125,7 @@ impl ExprAst {
             }, // TODO : better error handling (with a TypeError ?)
             ExprAst::BinOp { lhs, op, rhs } => get_binop_type(lhs.as_ref(), *op, rhs.as_ref(), vars),
             ExprAst::Ternary { cond: _, if_res, else_res: _ } => get_ternary_type(if_res, vars),
-            ExprAst::InfixOp { op: _, val } => get_infix_type(val.as_ref(), vars),
+            ExprAst::PreOp { op: _, val } => get_prefix_type(val.as_ref(), vars),
             ExprAst::PostfixOp { val, op: _ } => get_postfix_type(val.as_ref(), vars),
             ExprAst::FunctionCall { fun, args: _ } => get_function_call_type(fun.as_ref(), vars),
             ExprAst::String(_) => Type::Ptr(Box::new(Type::Integer(Sign::Signed, IntegerType::Char))),
