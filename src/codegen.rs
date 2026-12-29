@@ -83,7 +83,6 @@ fn codegen_char(c : char) -> Value {
 // TODO : see in all functions if need &mut or & for CodegenContext
 
 fn codegen_assign(codegen_context : &mut CodegenContext, lhs : &ExprAst, rhs : &ExprAst, lvalue_type : &Type) -> Result<Value, CodegenError> {
-    // TODO : instead of this, just use a function that will be used for & to get the addr of an expr ?
     let mem_addr = get_mem_addr_from_expr(codegen_context, lhs)?;
     let rhs_type = rhs.get_type(&codegen_context.vars);
     let mut rhs = codegen_expr(codegen_context, rhs)?;
@@ -394,7 +393,6 @@ fn codegen_binop(codegen_context : &mut CodegenContext, lhs : &ExprAst, op : Bin
         rhs_val = Value::IntReg(IntReg::Rcx);
     }
 
-    // TODO : binops float
     let mut res_write_val = lhs_val.into_write_val(codegen_context);
     let instruction = match (op, reg_type) {
         (BinaryOp::Plus, AsmType::Single) => "addss",
@@ -733,8 +731,6 @@ fn codegen_expr(codegen_context : &mut CodegenContext, ast : &ExprAst) -> Result
     Ok(v)
 }
 
-// TODO : should I add auto insert of return 0 for main
-
 const RET_LABEL_PREFIX : &str = ".Lret";
 
 fn codegen_return(codegen_context : &mut CodegenContext, val : &ExprAst) -> Result<(), CodegenError> {
@@ -998,15 +994,15 @@ fn codegen_global_var_init(codegen_context : &mut CodegenContext, cloned_init : 
             }.unwrap();
             // TODO : validate the nb for its data type
             writeln!(codegen_context.asm_buf, "{}", nb).unwrap();
-        }, // TODO
+        },
         ExprAst::Char(c) => {
             let char_val = char_to_u8(c);
             writeln!(codegen_context.asm_buf, "\t.byte {}", char_val).unwrap();
-        }, // TODO
+        },
         ExprAst::String(s) => {
             let label_str = generate_string_const(codegen_context, &s);
             writeln!(codegen_context.asm_buf, "\t.quad {}", label_str).unwrap();
-        }, // TODO
+        },
         ExprAst::Sizeof(arg) => todo!(), // TODO
         _ => panic!("init not supported : {:?}", cloned_init), // TODO : better error handling
     }
@@ -1021,19 +1017,21 @@ fn codegen_global_var(codegen_context : &mut CodegenContext, name : &str, var_ty
         storage: VarStorage::GlobalVar,
     };
     codegen_context.add_global_var(Box::from(name), var)?;
+    let var_layout = type_layout(var_type);
 
     let init = match init {
         Some(init) => init,
         None => {
             writeln!(codegen_context.asm_buf, "\t.bss").unwrap();
+            writeln!(codegen_context.asm_buf, ".align {}", var_layout.align).unwrap();
             writeln!(codegen_context.asm_buf, "{}:", name).unwrap();
-            // TODO : also align this
-            let var_layout = type_layout(var_type);
+            
             writeln!(codegen_context.asm_buf, "\t.zero {}", var_layout.size).unwrap();
             return Ok(());
         }
     };
     writeln!(codegen_context.asm_buf, "\t.data").unwrap();
+    writeln!(codegen_context.asm_buf, ".align {}", var_layout.align).unwrap();
     writeln!(codegen_context.asm_buf, "{}:", name).unwrap();
     let mut cloned_init = init.clone();
     optimize_expr(&mut cloned_init); // binop, prefix, etc will be handled here

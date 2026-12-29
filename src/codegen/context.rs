@@ -266,7 +266,6 @@ impl CodegenContext {
         }
     }
 
-    // TODO : align the stack offset to the alignement of the type
     pub(crate) fn get_var_stack_offset(&mut self, layout : TypeLayout) -> u32 {
         self.current_stack_offset += layout.size;
         self.current_stack_offset = self.current_stack_offset.next_multiple_of(layout.align);
