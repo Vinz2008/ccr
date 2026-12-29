@@ -25,6 +25,7 @@ mod messages;
 // TODO : add arrays
 // TODO : add variadics
 // TODO : add comma operators (will it create problems when parsing function args ?)
+// TODO : add IR (need to use emit functions for each IR instructions that will be added, then just replace the calls with adding the IR instruction, and then doing the codegen after)
 
 fn main() -> ExitCode {
     let options = parse_options();
