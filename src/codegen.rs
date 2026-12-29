@@ -87,8 +87,6 @@ fn codegen_char(c : char) -> Value {
     Value::Constant(c as i64)
 }
 
-// TODO : see in all functions if need &mut or & for CodegenContext
-
 fn codegen_assign(codegen_context : &mut CodegenContext, lhs : &ExprAst, rhs : &ExprAst, lvalue_type : &Type) -> Result<Value, CodegenError> {
     let mem_addr = get_mem_addr_from_expr(codegen_context, lhs)?;
     let rhs_type = rhs.get_type(&codegen_context.vars);

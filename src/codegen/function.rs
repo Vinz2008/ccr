@@ -216,7 +216,7 @@ pub(crate) fn codegen_func_proto(codegen_context : &mut CodegenContext, name : &
         var_type: Type::Function(Box::new(func_type)), 
         storage: VarStorage::Function,
     };
-    // TODO : shouldn't I insert it in global_vars ?
+    // TODO : shouldn't I insert it in global_vars ? (or in a separate map for functions ?)
     codegen_context.vars.local_vars.insert(Box::from(name), var);
 }
 
