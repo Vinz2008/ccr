@@ -43,7 +43,12 @@ pub(crate) fn emit_mov(codegen_context : &mut CodegenContext, to : &WriteVal, mu
         return;
     }
 
-    // TODO : if mov 0, do a xor
+    match (&from, to){
+        (Value::Constant(0), WriteVal::IntReg(_)) => {
+            emit_binary_instr(codegen_context, "xor", to, &from, reg_type);
+        }
+        _ => {}
+    }
 
     if let Value::Constant(nb) = from && nb > i32::MAX as i64 && matches!(to, WriteVal::Mem(_)) {
         from = from.into_write_val(codegen_context).into();

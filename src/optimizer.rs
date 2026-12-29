@@ -19,6 +19,8 @@ fn expr_has_no_side_effects(e : &ExprAst) -> bool {
 
 // TODO : add peep hole optimizations (for ex, when knowing only the rhs of a division that would be 2, then do >> 2)
 
+// need to really not create double side effects (other peepholes optimizations like a * 2 -> a + a need to be done in codegen)
+// TODO : for this, should I check types of the other and lhs so that it is int (could it be float ?)
 fn peephole_binop(lhs : &ExprAst, op : BinaryOp, rhs : &ExprAst) -> Option<ExprAst> {
     match (lhs, op, rhs){
         (other, BinaryOp::Plus, ExprAst::Number(0)) 
@@ -35,6 +37,21 @@ fn peephole_binop(lhs : &ExprAst, op : BinaryOp, rhs : &ExprAst) -> Option<ExprA
         (lhs, BinaryOp::Div, ExprAst::Number(1)) => Some(lhs.clone()),
         
         (_, BinaryOp::Rem, ExprAst::Number(1)) => Some(ExprAst::Number(0)),
+
+        (lhs, BinaryOp::Mult, ExprAst::Number(nb)) => {
+            if *nb > 0 && (*nb as u128).is_power_of_two() {
+                let shift = (*nb as u128).ilog2();
+                let shift = ExprAst::BinOp { 
+                    lhs: Box::new(lhs.clone()), 
+                    op: BinaryOp::LeftShift, 
+                    rhs: Box::new(ExprAst::Number(shift as i128)), 
+                };
+                Some(shift)
+            } else {
+                None
+            }
+        }
+        // TODO : do the same for division, do the shift (but depend on the sign ?)
         _ => None
     }
 }
