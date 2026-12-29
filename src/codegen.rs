@@ -21,6 +21,8 @@ pub(crate) enum CodegenError {
     VarNotFound(Box<str>),
     LabelNotFound(Box<str>),
     VarAlreadyExists(Box<str>),
+    WrongPlaceContinue,
+    WrongPlaceBreak,
 }
 
 #[derive(Clone, Copy)]
@@ -61,11 +63,16 @@ fn generate_float_const(codegen_context : &mut CodegenContext, f : f64) -> Strin
 }
 
 fn codegen_float_number(codegen_context : &mut CodegenContext, f : f64) -> Value {
-    // TODO : have an optimization for 0 with xorpd
-    let float_label = generate_float_const(codegen_context, f);
     let new_reg = codegen_context.next_float_reg().unwrap();
-    let float_mem = MemAddr::Offset { reg: IntReg::Rip, off: Offset::Label(float_label.into_boxed_str()) };
-    emit_mov(codegen_context, &WriteVal::FloatReg(new_reg), Value::Mem(float_mem), AsmType::Double);
+    if f == 0.0 {
+        // just use xorps because it zeros the whole 128 bits register, so does the same as xorpd 
+        emit_binary_instr(codegen_context, "xorps", &WriteVal::FloatReg(new_reg), &Value::FloatReg(new_reg), AsmType::Double);
+    } else {
+        let float_label = generate_float_const(codegen_context, f);
+        
+        let float_mem = MemAddr::Offset { reg: IntReg::Rip, off: Offset::Label(float_label.into_boxed_str()) };
+        emit_mov(codegen_context, &WriteVal::FloatReg(new_reg), Value::Mem(float_mem), AsmType::Double);
+    }
     Value::FloatReg(new_reg)
 }
 
@@ -535,7 +542,6 @@ fn codegen_prefix(codegen_context : &mut CodegenContext, op : Operator, val : &E
 }
 
 fn codegen_postfix(codegen_context : &mut CodegenContext, val : &ExprAst, op : PostfixOp, expr_type : &Type) -> Result<Value, CodegenError> {
-    // TODO : refactor this with the equal version of the code ?
     let mem_addr = get_mem_addr_from_expr(codegen_context, val)?;
     let asm_type = asm_type_from_type(expr_type);
 
@@ -935,7 +941,7 @@ fn codegen_goto(codegen_context : &mut CodegenContext, name : &str) -> Result<()
 fn codegen_continue(codegen_context : &mut CodegenContext) -> Result<(), CodegenError> {
     let label_idx = match codegen_context.continue_label_idx {
         Some(idx) => idx,
-        None => panic!("continue not in a loop"), // TODO : real error handling
+        None => return Err(CodegenError::WrongPlaceContinue),
     };
     let label_str = CodegenContext::label_from_idx(label_idx);
     writeln!(codegen_context.asm_buf, "\tjmp {}", label_str).unwrap();
@@ -945,7 +951,7 @@ fn codegen_continue(codegen_context : &mut CodegenContext) -> Result<(), Codegen
 fn codegen_break(codegen_context : &mut CodegenContext) -> Result<(), CodegenError> {
     let label_idx = match codegen_context.break_label_idx {
         Some(idx) => idx,
-        None => panic!("break not in a loop"), // TODO : real error handling
+        None => return Err(CodegenError::WrongPlaceBreak),
     };
     let label_str = CodegenContext::label_from_idx(label_idx);
     writeln!(codegen_context.asm_buf, "\tjmp {}", label_str).unwrap();
