@@ -45,7 +45,9 @@ pub(crate) fn emit_mov(codegen_context : &mut CodegenContext, to : &WriteVal, mu
 
     match (&from, to){
         (Value::Constant(0), WriteVal::IntReg(_)) => {
-            emit_binary_instr(codegen_context, "xor", to, &from, reg_type);
+            let to_val = to.clone().into();
+            emit_binary_instr(codegen_context, "xor", to, &to_val, reg_type);
+            return;
         }
         _ => {}
     }

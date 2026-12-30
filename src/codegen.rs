@@ -319,6 +319,40 @@ fn is_op_commutative(op : BinaryOp) -> bool {
     }
 }
 
+fn codegen_float_cmp(codegen_context : &mut CodegenContext, lhs_value : Value, op : BinaryOp, rhs_value : Value, reg_type : AsmType) -> Result<Value, CodegenError>{
+    let cmp_instr = match reg_type {
+        AsmType::Double => "ucomisd",
+        AsmType::Single => "ucomiss",
+        _ => unreachable!()
+    };
+    // TODO : make this to not need to make write the lhs
+    let zero_reg = codegen_context.next_int_reg().unwrap();
+    emit_mov(codegen_context, &WriteVal::IntReg(zero_reg), Value::Constant(0), AsmType::Dword);
+
+    let res_reg = codegen_context.next_int_reg().unwrap();
+    emit_mov(codegen_context, &WriteVal::IntReg(res_reg), Value::Constant(0), AsmType::Dword);
+
+    let lhs_write = lhs_value.into_write_val(codegen_context);
+    emit_binary_instr(codegen_context, cmp_instr, &lhs_write, &rhs_value, reg_type);
+
+    // checks if Nan with the setnp, which makes the res 1 only if neither args are NaN
+    emit_single_op_instr_write(codegen_context, "setnp", &WriteVal::IntReg(res_reg), AsmType::Byte);
+
+
+    // TODO : handle !=, <, >, <=, >=
+    match op {
+        BinaryOp::Cmp => {}
+        _ => todo!()
+    }
+    
+    // if not equal, put zero into the res
+    emit_binary_instr(codegen_context, "cmovne", &WriteVal::IntReg(res_reg), &Value::IntReg(zero_reg), AsmType::Dword);
+
+    codegen_context.unused_value(Value::IntReg(zero_reg));
+    Ok(Value::IntReg(res_reg))
+}
+
+// TODO : split those big functions into smaller functions
 fn codegen_binop(codegen_context : &mut CodegenContext, lhs : &ExprAst, op : BinaryOp, rhs : &ExprAst, expr_type : &Type) -> Result<Value, CodegenError> {
     if op == BinaryOp::Equal {
         return codegen_assign(codegen_context, lhs, rhs, expr_type);
@@ -376,10 +410,14 @@ fn codegen_binop(codegen_context : &mut CodegenContext, lhs : &ExprAst, op : Bin
         match (lhs_type, &mut lhs_val, rhs_type, &mut rhs_val) {
             (Type::Float(FloatKind::Float), float_val, Type::Float(FloatKind::Double), _)
             | (Type::Float(FloatKind::Double), _, Type::Float(FloatKind::Float), float_val) => {
-                *float_val = codegen_cast(codegen_context, float_val.clone(), &Type::Float(FloatKind::Float), &Type::Float(FloatKind::Double))
+                *float_val = codegen_cast(codegen_context, float_val.clone(), &Type::Float(FloatKind::Float), &Type::Float(FloatKind::Double));
+                reg_type = AsmType::Double;
             },
             (lhs_type, _, rhs_type, _) if lhs_type == rhs_type => {},
             _ => unreachable!(),
+        }
+        if matches!(op, BinaryOp::Cmp | BinaryOp::NotEq | BinaryOp::Lower | BinaryOp::Upper | BinaryOp::LowerEqual | BinaryOp::UpperEqual){
+            return codegen_float_cmp(codegen_context, lhs_val, op, rhs_val, reg_type);
         }
     }
 
