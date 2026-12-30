@@ -1,8 +1,16 @@
-int main(int argc, char** argv){
-    if (argc > 2 && argc <= 4){
-        return 5;
-    }
-    if (argc == 1 || argc == 7){
-        return 6;
-    }
+#include <assert.h>
+
+int main(){
+    int true_val = 1;
+    int false_val = 0;
+    
+    int and1 = true_val && true_val;
+    assert(and1);
+    int and2 = true_val && false_val;
+    assert(!and2);
+
+    int or1 = true_val || false_val;
+    assert(or1);
+    int or2 = false_val || false_val;
+    assert(!or2); 
 }

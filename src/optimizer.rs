@@ -13,7 +13,7 @@ fn expr_has_no_side_effects(e : &ExprAst) -> bool {
         }
         ExprAst::Cast { cast_type: _, expr } => expr_has_no_side_effects(expr),
         ExprAst::Number(_) | ExprAst::Float(_) | ExprAst::Char(_) | ExprAst::VarUse(_) | ExprAst::String(_) | ExprAst::Sizeof(_) => true,
-        ExprAst::FunctionCall { .. } | ExprAst::PreOp { .. } | ExprAst::PostfixOp { .. } => false,
+        ExprAst::FunctionCall { .. } | ExprAst::PrefixOp { .. } | ExprAst::PostfixOp { .. } => false,
     }
 }
 
@@ -113,7 +113,7 @@ fn optimize_binop(binop_expr : &mut ExprAst){
 
 fn optimize_prefix_op(prefix_expr : &mut ExprAst){
     let res = match prefix_expr {
-        ExprAst::PreOp { op, val } => {
+        ExprAst::PrefixOp { op, val } => {
             let op = *op;
             optimize_expr(val);
             match val.as_ref() {
@@ -139,7 +139,7 @@ pub(crate) fn optimize_expr(expr : &mut ExprAst){
     match expr {
         ExprAst::Number(_) | ExprAst::Char(_) | ExprAst::Float(_) => {},
         ExprAst::BinOp { .. } => optimize_binop(expr),
-        ExprAst::PreOp { .. } => optimize_prefix_op(expr),
+        ExprAst::PrefixOp { .. } => optimize_prefix_op(expr),
         ExprAst::PostfixOp { val, op: _ } => {
             optimize_expr(val.as_mut());
         },

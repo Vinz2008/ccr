@@ -47,6 +47,7 @@ pub(crate) enum Operator {
     Upper,
     LowerEqual,
     UpperEqual,
+    Not, // !
     PlusPlus, // ++
     MinusMinus, // --
     BitwiseAnd, // &
@@ -219,6 +220,7 @@ fn lex_op(context : &mut LexerContext) -> Result<(), LexerError> {
         "<=" => Operator::LowerEqual,
         ">=" => Operator::UpperEqual,
         "!=" => Operator::NotEq,
+        "!" => Operator::Not,
         "++" => Operator::PlusPlus,
         "--" => Operator::MinusMinus,
         "&" => Operator::BitwiseAnd,

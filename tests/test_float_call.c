@@ -1,6 +1,9 @@
+#include <assert.h>
+
 int printf(const char* format, ...);
 
 void print_float(float f){
+    assert(f == 2.0);
     printf("%f\n", f);
 }
 

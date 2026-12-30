@@ -40,6 +40,7 @@ impl Type {
     pub(crate) fn into_function_type(self) -> Option<FunctionType> {
         match self {
             Type::Function(func_type) => Some(*func_type),
+            Type::Ptr(func_type) => func_type.into_function_type(),
             _ => None,
         }
     }
@@ -125,7 +126,7 @@ impl ExprAst {
             }, // TODO : better error handling (with a TypeError ?)
             ExprAst::BinOp { lhs, op, rhs } => get_binop_type(lhs.as_ref(), *op, rhs.as_ref(), vars),
             ExprAst::Ternary { cond: _, if_res, else_res: _ } => get_ternary_type(if_res, vars),
-            ExprAst::PreOp { op: _, val } => get_prefix_type(val.as_ref(), vars),
+            ExprAst::PrefixOp { op: _, val } => get_prefix_type(val.as_ref(), vars),
             ExprAst::PostfixOp { val, op: _ } => get_postfix_type(val.as_ref(), vars),
             ExprAst::FunctionCall { fun, args: _ } => get_function_call_type(fun.as_ref(), vars),
             ExprAst::String(_) => Type::Ptr(Box::new(Type::Integer(Sign::Signed, IntegerType::Char))),

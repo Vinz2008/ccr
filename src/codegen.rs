@@ -542,7 +542,7 @@ fn codegen_prefix(codegen_context : &mut CodegenContext, op : Operator, val : &E
 
     let reg_type = asm_type_from_type(expr_type);
 
-    match op {
+    let val = match op {
         Operator::Minus => {
             let write_val = codegen_expr(codegen_context, val)?.into_write_val(codegen_context);
             let instruction = match reg_type {
@@ -550,12 +550,22 @@ fn codegen_prefix(codegen_context : &mut CodegenContext, op : Operator, val : &E
                 _ => "neg",
             };
             emit_single_op_instr_write(codegen_context, instruction, &write_val, reg_type);
-            Ok(write_val.into())
+            write_val.into()
         }
         Operator::BitwiseNot => {
             let write_val = codegen_expr(codegen_context, val)?.into_write_val(codegen_context);
             emit_single_op_instr_write(codegen_context, "not", &write_val, reg_type);
-            Ok(write_val.into())
+            write_val.into()
+        }
+        Operator::Not => {
+            let res_reg = codegen_context.next_int_reg().unwrap();
+            emit_mov(codegen_context, &WriteVal::IntReg(res_reg), Value::Constant(0), AsmType::Dword);
+            let val = codegen_expr(codegen_context, val)?;
+            let write_val = val.clone().into_write_val(codegen_context);
+            // compare to 0
+            emit_binary_instr(codegen_context, "test", &write_val, &val, reg_type);
+            emit_single_op_instr_write(codegen_context, "sete", &WriteVal::IntReg(res_reg), AsmType::Byte);
+            Value::IntReg(res_reg)
         }
         Operator::PlusPlus => {
             let mem_addr = get_mem_addr_from_expr(codegen_context, val)?;
@@ -563,7 +573,7 @@ fn codegen_prefix(codegen_context : &mut CodegenContext, op : Operator, val : &E
             emit_mov(codegen_context, &WriteVal::IntReg(reg), Value::Mem(mem_addr.clone()), reg_type);
             emit_binary_instr(codegen_context, "add", &WriteVal::IntReg(reg), &Value::Constant(1), reg_type);
             emit_mov(codegen_context, &WriteVal::Mem(mem_addr), Value::IntReg(reg), reg_type);
-            Ok(Value::IntReg(reg))
+            Value::IntReg(reg)
         }
         Operator::MinusMinus => {
             let mem_addr = get_mem_addr_from_expr(codegen_context, val)?;
@@ -571,10 +581,11 @@ fn codegen_prefix(codegen_context : &mut CodegenContext, op : Operator, val : &E
             emit_mov(codegen_context, &WriteVal::IntReg(reg), Value::Mem(mem_addr.clone()), reg_type);
             emit_binary_instr(codegen_context, "sub", &WriteVal::IntReg(reg), &Value::Constant(1), reg_type);
             emit_mov(codegen_context, &WriteVal::Mem(mem_addr), Value::IntReg(reg), reg_type);
-            Ok(Value::IntReg(reg))
+            Value::IntReg(reg)
         }
         _ => unreachable!(), 
-    }
+    };
+    Ok(val)
 }
 
 fn codegen_postfix(codegen_context : &mut CodegenContext, val : &ExprAst, op : PostfixOp, expr_type : &Type) -> Result<Value, CodegenError> {
@@ -747,7 +758,7 @@ fn codegen_expr(codegen_context : &mut CodegenContext, ast : &ExprAst) -> Result
             let expr_type = ast.get_type(&codegen_context.vars);
             codegen_binop(codegen_context, lhs.as_ref(), *op, rhs.as_ref(), &expr_type)?
         },
-        ExprAst::PreOp { op, val } => {
+        ExprAst::PrefixOp { op, val } => {
             let expr_type = ast.get_type(&codegen_context.vars);
             codegen_prefix(codegen_context, *op, val.as_ref(), &expr_type)?
         }
