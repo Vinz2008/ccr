@@ -1,4 +1,4 @@
-use crate::{codegen::{context::CodegenContext, regs::IntReg, values::{MemAddr, Offset, Value, WriteVal}}, types::{FloatKind, IntegerType, Type}};
+use crate::{codegen::{context::CodegenContext, values::{Value, WriteVal}}, types::{FloatKind, IntegerType, Type}};
 
 use std::fmt::Write as _;
 
