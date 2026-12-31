@@ -1,4 +1,4 @@
-use crate::{codegen::{CodegenError, context::CodegenContext, values::{Value, WriteVal}}, types::{FloatKind, IntegerType, Type}};
+use crate::{codegen::{CodegenError, context::CodegenContext, values::{Value, WriteVal}}, parser::SizeofArg, types::{FloatKind, IntegerType, Type}};
 
 use std::fmt::Write as _;
 
@@ -130,4 +130,14 @@ pub(crate) fn asm_type_from_type(t : &Type) -> AsmType {
 
 pub(crate) fn enter_label(codegen_context : &mut CodegenContext, label : &str){
     writeln!(codegen_context.asm_buf, "{}:", label).unwrap();
+}
+
+pub(crate) fn get_sizeof(codegen_context : &CodegenContext, sizeof_arg : &SizeofArg) -> Result<u32, CodegenError>{
+    let type_size = match sizeof_arg {
+        SizeofArg::Type(t) => type_layout(t)?.size,
+        SizeofArg::Expr(e) => {
+            type_layout(&e.get_type(&codegen_context.vars))?.size
+        }
+    };
+    Ok(type_size)
 }

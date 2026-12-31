@@ -2,7 +2,7 @@ use std::{fmt::Write as _, fs::File, io::Write as _, mem, path::Path};
 
 use rustc_hash::FxHashSet;
 
-use crate::{codegen::{context::CodegenContext, function::{codegen_func_proto, codegen_function, codegen_function_call}, memory::{get_mem_addr_from_expr, mem_addr_from_stack_off}, regs::IntReg, utils::{AsmType, asm_type_from_type, emit_binary_instr, emit_mov, emit_single_op_instr, emit_single_op_instr_write, enter_label}, values::{MemAddr, Offset, Value, WriteVal}}, lexer::Operator, optimizer::optimize_expr, parser::{BinaryOp, ExprAst, PostfixOp, SizeofArg, StatementAst, TopLevelAst}, types::{FloatKind, IntegerType, Sign, Type}};
+use crate::{codegen::{context::CodegenContext, function::{codegen_func_proto, codegen_function, codegen_function_call}, memory::{get_mem_addr_from_expr, mem_addr_from_stack_off}, regs::IntReg, utils::{AsmType, asm_type_from_type, emit_binary_instr, emit_mov, emit_single_op_instr, emit_single_op_instr_write, enter_label, get_sizeof}, values::{MemAddr, Offset, Value, WriteVal}}, lexer::Operator, optimizer::optimize_expr, parser::{BinaryOp, ExprAst, PostfixOp, SizeofArg, StatementAst, TopLevelAst}, types::{FloatKind, IntegerType, Sign, Type}};
 
 pub(crate) use crate::codegen::{utils::type_layout, context::Vars};
 
@@ -685,12 +685,7 @@ fn codegen_string(codegen_context : &mut CodegenContext, str : &str) -> Value {
 }
 
 fn codegen_sizeof(codegen_context : &CodegenContext, sizeof_arg : &SizeofArg) -> Result<Value, CodegenError> {
-    let type_size = match sizeof_arg {
-        SizeofArg::Type(t) => type_layout(t)?.size,
-        SizeofArg::Expr(e) => {
-            type_layout(&e.get_type(&codegen_context.vars))?.size
-        }
-    };
+    let type_size = get_sizeof(codegen_context, sizeof_arg)?;
     Ok(Value::Constant(type_size as i64))
 }
 
@@ -1035,32 +1030,39 @@ fn codegen_statement(codegen_context : &mut CodegenContext, ast : &StatementAst)
     }
 }
 
-fn codegen_global_var_init(codegen_context : &mut CodegenContext, cloned_init : ExprAst, var_type : &Type) -> Result<(), CodegenError> {
-    match cloned_init {
+fn codegen_global_var_init_int(codegen_context : &mut CodegenContext, init : &ExprAst, nb : i128, var_type : &Type){
+    let integer_type = match var_type {
+        Type::Integer(_, integer_type) => *integer_type,
+        _ => panic!("invalid type {:?} for init : {:?}", var_type, init), // TODO : better error handling
+    };
+    write!(codegen_context.asm_buf, "\t").unwrap();
+    match integer_type {
+        IntegerType::Char => write!(codegen_context.asm_buf, ".byte "),
+        IntegerType::Short => write!(codegen_context.asm_buf, ".short "),
+        IntegerType::Int => write!(codegen_context.asm_buf, ".long "),
+        IntegerType::Long => write!(codegen_context.asm_buf, ".quad "),
+    }.unwrap();
+    // TODO : validate the nb for its data type
+    writeln!(codegen_context.asm_buf, "{}", nb).unwrap();
+}
+
+fn codegen_global_var_init(codegen_context : &mut CodegenContext, init : &ExprAst, var_type : &Type) -> Result<(), CodegenError> {
+    match init {
         ExprAst::Number(nb) => {
-            let integer_type = match var_type {
-                Type::Integer(_, integer_type) => *integer_type,
-                _ => panic!("invalid type {:?} for init : {:?}", var_type, cloned_init), // TODO : better error handling
-            };
-            write!(codegen_context.asm_buf, "\t").unwrap();
-            match integer_type {
-                IntegerType::Char => write!(codegen_context.asm_buf, ".byte "),
-                IntegerType::Short => write!(codegen_context.asm_buf, ".short "),
-                IntegerType::Int => write!(codegen_context.asm_buf, ".long "),
-                IntegerType::Long => write!(codegen_context.asm_buf, ".quad "),
-            }.unwrap();
-            // TODO : validate the nb for its data type
-            writeln!(codegen_context.asm_buf, "{}", nb).unwrap();
+            codegen_global_var_init_int(codegen_context, &init, *nb, var_type);
         },
         ExprAst::Char(c) => {
-            let char_val = char_to_u8(c);
+            let char_val = char_to_u8(*c);
             writeln!(codegen_context.asm_buf, "\t.byte {}", char_val).unwrap();
         },
         ExprAst::String(s) => {
             let label_str = generate_string_const(codegen_context, &s);
             writeln!(codegen_context.asm_buf, "\t.quad {}", label_str).unwrap();
         },
-        ExprAst::Sizeof(arg) => todo!(), // TODO
+        ExprAst::Sizeof(arg) => {
+            let type_size = get_sizeof(codegen_context, arg)?;
+            codegen_global_var_init_int(codegen_context, &init, type_size as i128, var_type);
+        },
         _ => return Err(CodegenError::GlobalVarInitInvalidExpr),
     }
     Ok(())
@@ -1093,7 +1095,7 @@ fn codegen_global_var(codegen_context : &mut CodegenContext, name : &str, var_ty
     writeln!(codegen_context.asm_buf, "{}:", name).unwrap();
     let mut cloned_init = init.clone();
     optimize_expr(&mut cloned_init); // binop, prefix, etc will be handled here
-    codegen_global_var_init(codegen_context, cloned_init, var_type)?;
+    codegen_global_var_init(codegen_context, &cloned_init, var_type)?;
 
     Ok(())
 }
