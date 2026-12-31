@@ -75,15 +75,16 @@ fn get_binop_type(lhs : &ExprAst, binop : BinaryOp, rhs : &ExprAst, vars : &Vars
             let lhs_type = lhs.get_type(vars);
             let rhs_type = rhs.get_type(vars);
             // TODO : better type checking
-            let lhs_size = type_layout(&lhs_type).size;
-            let rhs_size = type_layout(&rhs_type).size;
+            // TODO : fix these unwrap
+            let lhs_size = type_layout(&lhs_type).unwrap().size;
+            let rhs_size = type_layout(&rhs_type).unwrap().size;
             let (max_type, max_type_size) = if rhs_size > lhs_size{
                 (rhs_type, rhs_size)
             } else {
                 (lhs_type, lhs_size)
             };
             let int_type = Type::Integer(Sign::Signed, IntegerType::Int);
-            if type_layout(&int_type).size > max_type_size {
+            if type_layout(&int_type).unwrap().size > max_type_size {
                 int_type
             } else {
                 max_type

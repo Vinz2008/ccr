@@ -116,7 +116,7 @@ pub(crate) fn codegen_function(codegen_context : &mut CodegenContext, name : &st
     // TODO : replace this vec with a smallvec ? (after removing maximum of args)
     let mut stack_offsets = ArrayVec::<u32, 6>::new();
     for arg in args {
-        let var_layout = type_layout(&arg.arg_type);
+        let var_layout = type_layout(&arg.arg_type)?;
         let stack_offset = codegen_context.get_var_stack_offset(var_layout);
         stack_offsets.push(stack_offset);
         codegen_context.vars.local_vars.insert(arg.name.clone(), Var { 
@@ -224,7 +224,7 @@ fn get_function_type(t : &Type) -> Result<FunctionType, CodegenError> {
     let fun_t = match t {
         Type::Function(f) => f.as_ref().clone(),
         Type::Ptr(p) => get_function_type(p)?,
-        _ => panic!("invalid type"), // TODO : better error handling
+        _ => return Err(CodegenError::ExpectedFunctionType(Box::new(t.clone()))),
     };
     Ok(fun_t)
 }
@@ -275,24 +275,25 @@ fn save_args_regs_alread_used(codegen_context : &mut CodegenContext, args_layout
     }
 }
 
-fn cast_variadic_args(codegen_context : &mut CodegenContext, arg : &mut Value, arg_type : &Type, asm_type : AsmType) -> AsmType {
-    match arg_type {
+fn cast_variadic_args(codegen_context : &mut CodegenContext, arg : &mut Value, arg_type : &Type, asm_type : AsmType) -> Result<AsmType, CodegenError> {
+    let asm_type = match arg_type {
         Type::Float(FloatKind::Float) => {
-            *arg = codegen_cast(codegen_context, arg.clone(), &Type::Float(FloatKind::Float), &Type::Float(FloatKind::Double));
+            *arg = codegen_cast(codegen_context, arg.clone(), &Type::Float(FloatKind::Float), &Type::Float(FloatKind::Double))?;
             AsmType::Double
         }
         _ => asm_type
-    }
+    };
+    Ok(asm_type)
 }
 
-fn move_args_into_regs(codegen_context : &mut CodegenContext, args_layout : &ArgsLayout, args_values : &mut [Value], proto_args_types : &[Type], args_types : &[Type], args_asm_types : &[AsmType], is_variadic : bool){
+fn move_args_into_regs(codegen_context : &mut CodegenContext, args_layout : &ArgsLayout, args_values : &mut [Value], proto_args_types : &[Type], args_types : &[Type], args_asm_types : &[AsmType], is_variadic : bool) -> Result<(), CodegenError> {
     //let arg_reg_iter = ArgRegIter::new(args_types.to_vec());
     for (arg_idx, (arg, &arg_storage)) in args_values.iter_mut().zip(&args_layout.arg_storages).enumerate() {
         let arg_asm_type = if is_variadic && arg_idx >= proto_args_types.len() {
             // TODO : extend types, for ex char becomes ints, etc (do the conversions necessary for the ABI/conventions)
-            cast_variadic_args(codegen_context, arg, &args_types[arg_idx], args_asm_types[arg_idx])
+            cast_variadic_args(codegen_context, arg, &args_types[arg_idx], args_asm_types[arg_idx])?
         } else {
-            *arg = codegen_cast(codegen_context, arg.clone(), &args_types[arg_idx], &proto_args_types[arg_idx]);
+            *arg = codegen_cast(codegen_context, arg.clone(), &args_types[arg_idx], &proto_args_types[arg_idx])?;
             asm_type_from_type(&proto_args_types[arg_idx])
         };
         match arg_storage {
@@ -305,6 +306,7 @@ fn move_args_into_regs(codegen_context : &mut CodegenContext, args_layout : &Arg
         }
         
     }
+    Ok(())
 }
 
 pub(crate) fn codegen_function_call(codegen_context : &mut CodegenContext, fun : &ExprAst, args : &[ExprAst]) -> Result<Value, CodegenError> {
@@ -333,7 +335,7 @@ pub(crate) fn codegen_function_call(codegen_context : &mut CodegenContext, fun :
         args_values[pos] = Value::IntReg(replacement_reg);
     }
 
-    move_args_into_regs(codegen_context, &args_layout, &mut args_values, &proto_args_types, &args_types, &args_asm_types, is_variadic);
+    move_args_into_regs(codegen_context, &args_layout, &mut args_values, &proto_args_types, &args_types, &args_asm_types, is_variadic)?;
 
     if proto_fun_type.is_variadic {
         emit_mov(codegen_context, &WriteVal::IntReg(IntReg::Rax), Value::Constant(args_float_count as i64), AsmType::Dword);

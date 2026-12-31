@@ -1,4 +1,4 @@
-use crate::{codegen::{context::CodegenContext, values::{Value, WriteVal}}, types::{FloatKind, IntegerType, Type}};
+use crate::{codegen::{CodegenError, context::CodegenContext, values::{Value, WriteVal}}, types::{FloatKind, IntegerType, Type}};
 
 use std::fmt::Write as _;
 
@@ -93,13 +93,14 @@ fn type_layout_float(f : FloatKind) -> TypeLayout {
     }
 }
 
-pub(crate) fn type_layout(var_type : &Type) -> TypeLayout {
-    match var_type {
+pub(crate) fn type_layout(var_type : &Type) -> Result<TypeLayout, CodegenError> {
+    let layout = match var_type {
         Type::Integer(_, integer_type) => type_layout_integer(*integer_type),
         Type::Float(f) => type_layout_float(*f),
         Type::Function(_) | Type::Ptr { .. } => TypeLayout { size: 8, align: 8 },
-        Type::Void => panic!("trying to get size of incomplete type : {:?}", var_type), // TODO : better error handling
-    }
+        Type::Void => return Err(CodegenError::SizeIncompleteType(Box::new(var_type.clone()))),
+    };
+    Ok(layout)
 }
 
 fn asm_type_from_type_integer(t : IntegerType) -> AsmType {

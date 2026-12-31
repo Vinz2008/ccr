@@ -23,6 +23,10 @@ pub(crate) enum CodegenError {
     VarAlreadyExists(Box<str>),
     WrongPlaceContinue,
     WrongPlaceBreak,
+    GlobalVarInitInvalidExpr,
+    ExpectedFunctionType(Box<Type>),
+    SizeIncompleteType(Box<Type>),
+    NotLvalue(Box<ExprAst>),
 }
 
 #[derive(Clone, Copy)]
@@ -91,7 +95,7 @@ fn codegen_assign(codegen_context : &mut CodegenContext, lhs : &ExprAst, rhs : &
     let mem_addr = get_mem_addr_from_expr(codegen_context, lhs)?;
     let rhs_type = rhs.get_type(&codegen_context.vars);
     let mut rhs = codegen_expr(codegen_context, rhs)?;
-    rhs = codegen_cast(codegen_context, rhs, &rhs_type, lvalue_type);
+    rhs = codegen_cast(codegen_context, rhs, &rhs_type, lvalue_type)?;
 
     let asm_type = asm_type_from_type(lvalue_type);
     emit_mov(codegen_context, &WriteVal::Mem(mem_addr), rhs.clone(), asm_type);
@@ -109,13 +113,13 @@ fn codegen_assign(codegen_context : &mut CodegenContext, lhs : &ExprAst, rhs : &
 // TODO : use emit_binary_instr instead for these ?
 
 
-fn codegen_cast_int_to_int(codegen_context : &mut CodegenContext, val : Value, from_sign : Sign, from : IntegerType, to_sign : Sign, to : IntegerType) -> Value {
+fn codegen_cast_int_to_int(codegen_context : &mut CodegenContext, val : Value, from_sign : Sign, from : IntegerType, to_sign : Sign, to : IntegerType) -> Result<Value, CodegenError> {
     let from_type = Type::Integer(from_sign, from);
-    let from_size = type_layout(&from_type).size;
+    let from_size = type_layout(&from_type)?.size;
     let to_type = Type::Integer(to_sign, to);
-    let to_size = type_layout(&to_type).size;
+    let to_size = type_layout(&to_type)?.size;
     if to_size <= from_size {
-        return val;
+        return Ok(val);
     }
     let instruction = match (from_size, to_size, from_sign){
         (4, 8, Sign::Signed) => "movsxd", // signed int -> signed/unsigned long
@@ -132,7 +136,7 @@ fn codegen_cast_int_to_int(codegen_context : &mut CodegenContext, val : Value, f
     write!(codegen_context.asm_buf, "\t{} {}, ", instruction, codegen_context.value_buf).unwrap();
     write_val.to_addressing_str(&mut codegen_context.value_buf, from_asm_type);
     writeln!(codegen_context.asm_buf, "{}", codegen_context.value_buf).unwrap();
-    write_val.into()
+    Ok(write_val.into())
 }
 
 fn codegen_cast_float_to_float(codegen_context : &mut CodegenContext, val : Value, from_kind : FloatKind, to_kind : FloatKind) -> Value {
@@ -157,19 +161,20 @@ fn codegen_cast_float_to_float(codegen_context : &mut CodegenContext, val : Valu
     }
 }
 
-fn codegen_cast(codegen_context : &mut CodegenContext, val : Value, from : &Type, to : &Type) -> Value {
-    match (from, to){
+fn codegen_cast(codegen_context : &mut CodegenContext, val : Value, from : &Type, to : &Type) -> Result<Value, CodegenError> {
+    let val = match (from, to){
         (from, to) if from == to => val,
         (Type::Function(_), Type::Ptr(func)) if from == func.as_ref() => val,
         (Type::Integer(from_sign, from), Type::Integer(to_sign, to)) => {
-            codegen_cast_int_to_int(codegen_context, val, *from_sign, *from, *to_sign, *to)
+            codegen_cast_int_to_int(codegen_context, val, *from_sign, *from, *to_sign, *to)?
         }
         (Type::Float(from_kind), Type::Float(to_kind)) => {
             codegen_cast_float_to_float(codegen_context, val, *from_kind, *to_kind)
         }
         (_, Type::Void) => VOID_PLACEHOLDER_VAL,
         _ => todo!("(from, to) : ({:?}, {:?})", from, to), // TODO : real error handling
-    }
+    };
+    Ok(val)
 }
 
 fn codegen_int_div(codegen_context : &mut CodegenContext, lhs_value : Value, rhs_value : Value, div_type : AsmType, sign : Sign, res_reg : IntReg, other_reg : IntReg) -> Value {
@@ -388,8 +393,8 @@ fn codegen_binop(codegen_context : &mut CodegenContext, lhs : &ExprAst, op : Bin
             };
             if matches!(lhs_integer_type, IntegerType::Char | IntegerType::Short) {
                 let int_type = Type::Integer(Sign::Signed, IntegerType::Int);
-                lhs_val = codegen_cast(codegen_context, lhs_val, &lhs_type, &int_type);
-                rhs_val = codegen_cast(codegen_context, rhs_val, &rhs_type, &int_type);
+                lhs_val = codegen_cast(codegen_context, lhs_val, &lhs_type, &int_type)?;
+                rhs_val = codegen_cast(codegen_context, rhs_val, &rhs_type, &int_type)?;
             }
         }
         _ => {}
@@ -410,7 +415,7 @@ fn codegen_binop(codegen_context : &mut CodegenContext, lhs : &ExprAst, op : Bin
         match (lhs_type, &mut lhs_val, rhs_type, &mut rhs_val) {
             (Type::Float(FloatKind::Float), float_val, Type::Float(FloatKind::Double), _)
             | (Type::Float(FloatKind::Double), _, Type::Float(FloatKind::Float), float_val) => {
-                *float_val = codegen_cast(codegen_context, float_val.clone(), &Type::Float(FloatKind::Float), &Type::Float(FloatKind::Double));
+                *float_val = codegen_cast(codegen_context, float_val.clone(), &Type::Float(FloatKind::Float), &Type::Float(FloatKind::Double))?;
                 reg_type = AsmType::Double;
             },
             (lhs_type, _, rhs_type, _) if lhs_type == rhs_type => {},
@@ -486,23 +491,23 @@ fn codegen_binop(codegen_context : &mut CodegenContext, lhs : &ExprAst, op : Bin
     match op {
         BinaryOp::Cmp => {
             emit_single_op_instr_write(codegen_context, "sete", &res_write_val, AsmType::Byte);
-            res_write_val = codegen_cast(codegen_context, res_write_val.into(), &char_type, &int_type).into_write_val(codegen_context);
+            res_write_val = codegen_cast(codegen_context, res_write_val.into(), &char_type, &int_type)?.into_write_val(codegen_context);
         },
         BinaryOp::Lower => {
             emit_single_op_instr_write(codegen_context, "setl", &res_write_val, AsmType::Byte);
-            res_write_val = codegen_cast(codegen_context, res_write_val.into(), &char_type, &int_type).into_write_val(codegen_context);
+            res_write_val = codegen_cast(codegen_context, res_write_val.into(), &char_type, &int_type)?.into_write_val(codegen_context);
         }
         BinaryOp::Upper => {
             emit_single_op_instr_write(codegen_context, "setg", &res_write_val, AsmType::Byte);
-            res_write_val = codegen_cast(codegen_context, res_write_val.into(), &char_type, &int_type).into_write_val(codegen_context);
+            res_write_val = codegen_cast(codegen_context, res_write_val.into(), &char_type, &int_type)?.into_write_val(codegen_context);
         }
         BinaryOp::LowerEqual => {
             emit_single_op_instr_write(codegen_context, "setle", &res_write_val, AsmType::Byte);
-            res_write_val = codegen_cast(codegen_context, res_write_val.into(), &char_type, &int_type).into_write_val(codegen_context);
+            res_write_val = codegen_cast(codegen_context, res_write_val.into(), &char_type, &int_type)?.into_write_val(codegen_context);
         }
         BinaryOp::UpperEqual => {
             emit_single_op_instr_write(codegen_context, "setge", &res_write_val, AsmType::Byte);
-            res_write_val = codegen_cast(codegen_context, res_write_val.into(), &char_type, &int_type).into_write_val(codegen_context);
+            res_write_val = codegen_cast(codegen_context, res_write_val.into(), &char_type, &int_type)?.into_write_val(codegen_context);
         }
         _ => {},
     }
@@ -679,14 +684,14 @@ fn codegen_string(codegen_context : &mut CodegenContext, str : &str) -> Value {
     Value::IntReg(new_reg)
 }
 
-fn codegen_sizeof(codegen_context : &CodegenContext, sizeof_arg : &SizeofArg) -> Value {
+fn codegen_sizeof(codegen_context : &CodegenContext, sizeof_arg : &SizeofArg) -> Result<Value, CodegenError> {
     let type_size = match sizeof_arg {
-        SizeofArg::Type(t) => type_layout(t).size,
+        SizeofArg::Type(t) => type_layout(t)?.size,
         SizeofArg::Expr(e) => {
-            type_layout(&e.get_type(&codegen_context.vars)).size
+            type_layout(&e.get_type(&codegen_context.vars))?.size
         }
     };
-    Value::Constant(type_size as i64)
+    Ok(Value::Constant(type_size as i64))
 }
 
 const VOID_PLACEHOLDER_VAL : Value = Value::Constant(0); // if return void, return placeholder val, and it will never be used, so it can be anything
@@ -752,7 +757,7 @@ fn codegen_expr(codegen_context : &mut CodegenContext, ast : &ExprAst) -> Result
         ExprAst::Number(nb) => codegen_number(*nb),
         ExprAst::Float(f) => codegen_float_number(codegen_context, *f),
         ExprAst::Char(c) => codegen_char(*c),
-        ExprAst::Sizeof(sizeof_arg) => codegen_sizeof(codegen_context, sizeof_arg),
+        ExprAst::Sizeof(sizeof_arg) => codegen_sizeof(codegen_context, sizeof_arg)?,
         ExprAst::VarUse(var_name) => codegen_var_use(codegen_context, var_name)?,
         ExprAst::BinOp { lhs, op, rhs } => {
             let expr_type = ast.get_type(&codegen_context.vars);
@@ -773,13 +778,12 @@ fn codegen_expr(codegen_context : &mut CodegenContext, ast : &ExprAst) -> Result
         ExprAst::Cast { cast_type, expr } => {
             let from_type = expr.get_type(&codegen_context.vars);
             let val = codegen_expr(codegen_context, expr)?;
-            codegen_cast(codegen_context, val, &from_type, cast_type)
+            codegen_cast(codegen_context, val, &from_type, cast_type)?
         }
         ExprAst::FunctionCall { fun, args } => {
             codegen_function_call(codegen_context, fun.as_ref(), args)?
         }
         ExprAst::String(str) => codegen_string(codegen_context, str),
-        //_ => panic!("Unknown ast node : {:?}", ast),
     };
     Ok(v)
 }
@@ -798,7 +802,7 @@ fn codegen_return(codegen_context : &mut CodegenContext, val : &ExprAst) -> Resu
 fn codegen_var_decl(codegen_context : &mut CodegenContext, name : &str, var_type : &Type, init : Option<&ExprAst>) -> Result<(), CodegenError> {
     // TODO : add real scopes support (to reuse stack vars)
     
-    let type_layout = type_layout(var_type);
+    let type_layout = type_layout(var_type)?;
     let stack_offset = codegen_context.get_var_stack_offset(type_layout);
     codegen_context.add_local_var(Box::from(name), Var { 
         var_type: var_type.clone(),
@@ -808,7 +812,7 @@ fn codegen_var_decl(codegen_context : &mut CodegenContext, name : &str, var_type
     if let Some(init) = init {
         let init_type = init.get_type(&codegen_context.vars);
         let mut val = codegen_expr(codegen_context, init)?;
-        val = codegen_cast(codegen_context, val, &init_type, var_type);
+        val = codegen_cast(codegen_context, val, &init_type, var_type)?;
 
         let mov_type = asm_type_from_type(var_type);
         let var_mem = WriteVal::Mem(mem_addr_from_stack_off(stack_offset));
@@ -1031,7 +1035,7 @@ fn codegen_statement(codegen_context : &mut CodegenContext, ast : &StatementAst)
     }
 }
 
-fn codegen_global_var_init(codegen_context : &mut CodegenContext, cloned_init : ExprAst, var_type : &Type){
+fn codegen_global_var_init(codegen_context : &mut CodegenContext, cloned_init : ExprAst, var_type : &Type) -> Result<(), CodegenError> {
     match cloned_init {
         ExprAst::Number(nb) => {
             let integer_type = match var_type {
@@ -1057,8 +1061,9 @@ fn codegen_global_var_init(codegen_context : &mut CodegenContext, cloned_init : 
             writeln!(codegen_context.asm_buf, "\t.quad {}", label_str).unwrap();
         },
         ExprAst::Sizeof(arg) => todo!(), // TODO
-        _ => panic!("init not supported : {:?}", cloned_init), // TODO : better error handling
+        _ => return Err(CodegenError::GlobalVarInitInvalidExpr),
     }
+    Ok(())
 }
 
 fn codegen_global_var(codegen_context : &mut CodegenContext, name : &str, var_type : &Type, init : Option<&ExprAst>) -> Result<(), CodegenError> {
@@ -1070,7 +1075,7 @@ fn codegen_global_var(codegen_context : &mut CodegenContext, name : &str, var_ty
         storage: VarStorage::GlobalVar,
     };
     codegen_context.add_global_var(Box::from(name), var)?;
-    let var_layout = type_layout(var_type);
+    let var_layout = type_layout(var_type)?;
 
     let init = match init {
         Some(init) => init,
@@ -1088,7 +1093,7 @@ fn codegen_global_var(codegen_context : &mut CodegenContext, name : &str, var_ty
     writeln!(codegen_context.asm_buf, "{}:", name).unwrap();
     let mut cloned_init = init.clone();
     optimize_expr(&mut cloned_init); // binop, prefix, etc will be handled here
-    codegen_global_var_init(codegen_context, cloned_init, var_type);
+    codegen_global_var_init(codegen_context, cloned_init, var_type)?;
 
     Ok(())
 }

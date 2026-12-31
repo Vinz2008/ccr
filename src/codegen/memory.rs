@@ -7,10 +7,9 @@ pub(crate) fn mem_addr_from_stack_off(stack_offset : u32) -> MemAddr {
 pub(crate) fn get_var_mem_addr(var_name : &str, var : &Var) -> MemAddr {
     match var.storage {
         VarStorage::StackOff(stack_off) => mem_addr_from_stack_off(stack_off),
-        VarStorage::GlobalVar => {
+        VarStorage::GlobalVar | VarStorage::Function => {
             MemAddr::Offset { reg: IntReg::Rip, off: Offset::Label(Box::from(var_name)) }
-        }, // TODO
-        VarStorage::Function => panic!(), // TODO : better error handling ?
+        },
     }
 }
 
@@ -20,7 +19,7 @@ pub(crate) fn get_mem_addr_from_expr(codegen_context : &CodegenContext, expr : &
             let var = codegen_context.get_var(var_ident.as_ref())?;
             get_var_mem_addr(var_ident, var)
         },
-        _ => panic!("lvalue not implemented : {:?}", expr), // TODO : better error handling
+        _ => return Err(CodegenError::NotLvalue(Box::new(expr.clone()))),
     };
     Ok(mem_addr)
 }
